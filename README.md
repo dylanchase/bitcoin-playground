@@ -34,3 +34,7 @@ npm run build      # production build of the app
 3. Script stepper: walk through a spend one opcode at a time.
 4. Mini chain: keys, UTXOs, mempool, "mine block", first guided experiment.
 5. Multisig, then SegWit and Taproot, each with an experiment.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
