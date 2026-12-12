@@ -3,13 +3,14 @@ import { ripemd160, sha1 } from "@noble/hashes/legacy.js";
 import { bytesToHex, concatBytes } from "./bytes";
 import { sha256, sha256d } from "./hash";
 import { OP, opcodeName } from "./opcodes";
-import { legacySignatureHash } from "./sighash";
+import { legacySignatureHash, segwitV0SignatureHash } from "./sighash";
 import {
   castToBool,
   decodeScriptNum,
   encodeScriptNum,
   parseScript,
   pushData,
+  rawPush,
   ScriptError,
   type ScriptOp,
 } from "./script";
@@ -22,26 +23,44 @@ const MAX_PUBKEYS_PER_MULTISIG = 20;
 
 type Stack = Uint8Array[];
 
-/** Decides whether a signature is valid for a public key. Pluggable so tests can stub it. */
+/**
+ * Decides whether a signature is valid for a public key. Pluggable so tests can stub it.
+ *
+ * `sigVersion` says which signing rules apply: "base" is the original algorithm
+ * (also used for P2SH), "witness_v0" is SegWit (BIP143).
+ */
 export interface SignatureChecker {
+  readonly sigVersion: "base" | "witness_v0";
   check(signature: Uint8Array, publicKey: Uint8Array, scriptCode: Uint8Array): boolean;
+}
+
+function verifyEcdsa(signature: Uint8Array, hashFor: (hashType: number) => Uint8Array, publicKey: Uint8Array): boolean {
+  // The last byte of a Bitcoin signature is the hash type, not part of the DER encoding.
+  if (signature.length === 0) return false;
+  const hashType = signature[signature.length - 1]!;
+  const der = signature.slice(0, -1);
+  try {
+    return secp256k1.verify(der, hashFor(hashType), publicKey, { prehash: false, lowS: false, format: "der" });
+  } catch {
+    return false; // malformed signature or public key
+  }
 }
 
 /** Checks legacy (pre-SegWit) ECDSA signatures against a transaction input. */
 export function legacySignatureChecker(tx: Transaction, inputIndex: number): SignatureChecker {
   return {
-    check(signature, publicKey, scriptCode) {
-      // The last byte of a Bitcoin signature is the hash type, not part of the DER encoding.
-      if (signature.length === 0) return false;
-      const hashType = signature[signature.length - 1]!;
-      const der = signature.slice(0, -1);
-      const hash = legacySignatureHash(tx, inputIndex, scriptCode, hashType);
-      try {
-        return secp256k1.verify(der, hash, publicKey, { prehash: false, lowS: false, format: "der" });
-      } catch {
-        return false; // malformed signature or public key
-      }
-    },
+    sigVersion: "base",
+    check: (signature, publicKey, scriptCode) =>
+      verifyEcdsa(signature, (ht) => legacySignatureHash(tx, inputIndex, scriptCode, ht), publicKey),
+  };
+}
+
+/** Checks SegWit v0 ECDSA signatures (BIP143), which also commit to the amount being spent. */
+export function segwitV0SignatureChecker(tx: Transaction, inputIndex: number, value: bigint): SignatureChecker {
+  return {
+    sigVersion: "witness_v0",
+    check: (signature, publicKey, scriptCode) =>
+      verifyEcdsa(signature, (ht) => segwitV0SignatureHash(tx, inputIndex, scriptCode, value, ht), publicKey),
   };
 }
 
@@ -102,15 +121,20 @@ export function executeScript(
     stack.push(item);
   };
 
-  /** The script that signatures commit to: everything after the last OP_CODESEPARATOR. */
+  /**
+   * The script that signatures commit to: everything after the last OP_CODESEPARATOR.
+   * Legacy scripts additionally drop code separators and any push of the signature
+   * itself (a quirk that SegWit removed).
+   */
   const scriptCodeWithout = (signatures: Uint8Array[]): Uint8Array => {
-    const kept = ops.filter((op) => op.offset >= codeSeparatorEnd && op.code !== OP.OP_CODESEPARATOR);
-    // Legacy rule: any push of the signature itself is removed from the signed script.
-    const sigPushes = signatures.map((s) => bytesToHex(pushData(s)));
-    const bytes = kept
-      .filter((op) => !sigPushes.includes(bytesToHex(script.slice(op.offset, op.offset + op.size))))
-      .map((op) => script.slice(op.offset, op.offset + op.size));
-    return concatBytes(...bytes);
+    const legacy = checker.sigVersion === "base";
+    const sigPushes = signatures.map((sig) => bytesToHex(pushData(sig)));
+    const slice = (op: ScriptOp) => script.slice(op.offset, op.offset + op.size);
+    const kept = ops
+      .filter((op) => op.offset >= codeSeparatorEnd)
+      .filter((op) => !legacy || op.code !== OP.OP_CODESEPARATOR)
+      .filter((op) => !legacy || !sigPushes.includes(bytesToHex(slice(op))));
+    return concatBytes(...kept.map(slice));
   };
 
   ops.forEach((op, index) => {
@@ -326,39 +350,103 @@ export function executeScript(
   }
 }
 
+/** One stage of checking a spend: a script that was run, and what happened step by step. */
+export interface SpendPhase {
+  name: string;
+  steps: ScriptStep[];
+}
+
 export interface SpendTrace {
   valid: boolean;
   error?: string;
-  /** Steps of running scriptSig, then of running scriptPubKey on the resulting stack. */
-  scriptSigSteps: ScriptStep[];
-  scriptPubKeySteps: ScriptStep[];
+  /** In order: scriptSig, scriptPubKey, then redeem / witness scripts if the spend has them. */
+  phases: SpendPhase[];
   finalStack: string[];
+  /** Things worth knowing that are not errors. */
+  notes: string[];
+}
+
+/** The output being spent: its locking script and amount in satoshis. */
+export interface PrevOutput {
+  scriptPubKey: Uint8Array;
+  value: bigint;
 }
 
 /**
- * Checks that input `inputIndex` of `tx` correctly spends an output with the
- * given scriptPubKey. Legacy (pre-SegWit, non-P2SH) scripts only for now:
- * P2PK, P2PKH, bare multisig and anything else that is plain Script.
+ * Checks that input `inputIndex` of `tx` correctly spends `prevOut`, following
+ * the same sequence as Bitcoin Core's VerifyScript:
+ *
+ *   1. run the scriptSig, then the scriptPubKey on the same stack
+ *   2. if the scriptPubKey is a SegWit program, run the witness program
+ *   3. if it is P2SH, run the redeem script the scriptSig revealed, and if
+ *      that is itself a SegWit program, run that (nested SegWit)
+ *
+ * Supports P2PK, P2PKH, bare multisig, P2SH, P2WPKH and P2WSH. Taproot (witness
+ * v1) reports "not supported yet".
  */
-export function verifyLegacySpend(tx: Transaction, inputIndex: number, prevScriptPubKey: Uint8Array): SpendTrace {
+export function verifySpend(tx: Transaction, inputIndex: number, prevOut: PrevOutput): SpendTrace {
+  const trace: SpendTrace = { valid: false, phases: [], finalStack: [], notes: [] };
   const input = tx.inputs[inputIndex];
-  const trace: SpendTrace = { valid: false, scriptSigSteps: [], scriptPubKeySteps: [], finalStack: [] };
   if (!input) {
     trace.error = "no such input";
     return trace;
   }
 
-  const checker = legacySignatureChecker(tx, inputIndex);
-  const stack: Stack = [];
+  let stack: Stack = [];
+  const run = (name: string, script: Uint8Array, onStack: Stack, checker: SignatureChecker) => {
+    const steps: ScriptStep[] = [];
+    trace.phases.push({ name, steps });
+    executeScript(script, onStack, checker, steps);
+  };
+  const requireTrue = (what: string) => {
+    const top = stack[stack.length - 1];
+    if (!top || !castToBool(top)) throw new ScriptError(`${what} finished with a false or empty stack`);
+  };
+
+  const base = legacySignatureChecker(tx, inputIndex);
+  const runWitnessProgram = (program: WitnessProgram) => {
+    stack = [];
+    verifyWitnessProgram(program, input.witness, segwitV0SignatureChecker(tx, inputIndex, prevOut.value), run, trace, (s) => {
+      stack = s;
+    });
+  };
+
   try {
-    if (isP2SH(prevScriptPubKey)) throw new ScriptError("P2SH spends are not supported yet");
-    if (isWitnessProgram(prevScriptPubKey)) throw new ScriptError("SegWit spends are not supported yet");
+    run("scriptSig", input.scriptSig, stack, base);
+    const isP2sh = isP2SH(prevOut.scriptPubKey);
+    const stackAfterScriptSig = isP2sh ? stack.slice() : [];
+    run("scriptPubKey", prevOut.scriptPubKey, stack, base);
+    requireTrue("scriptPubKey");
 
-    executeScript(input.scriptSig, stack, checker, trace.scriptSigSteps);
-    executeScript(prevScriptPubKey, stack, checker, trace.scriptPubKeySteps);
+    let hadWitness = false;
 
-    const result = stack[stack.length - 1];
-    if (!result || !castToBool(result)) throw new ScriptError("script finished with a false or empty stack");
+    const native = parseWitnessProgram(prevOut.scriptPubKey);
+    if (native) {
+      hadWitness = true;
+      if (input.scriptSig.length !== 0) throw new ScriptError("a native SegWit spend must have an empty scriptSig");
+      runWitnessProgram(native);
+    }
+
+    if (isP2sh) {
+      if (!isPushOnly(input.scriptSig)) throw new ScriptError("a P2SH scriptSig may only contain pushes");
+      stack = stackAfterScriptSig;
+      const redeemScript = stack.pop();
+      if (!redeemScript) throw new ScriptError("P2SH scriptSig revealed no redeem script");
+      run("redeem script", redeemScript, stack, base);
+      requireTrue("redeem script");
+
+      const nested = parseWitnessProgram(redeemScript);
+      if (nested) {
+        hadWitness = true;
+        // Nested SegWit: the scriptSig must be exactly one push of the witness program.
+        if (bytesToHex(input.scriptSig) !== bytesToHex(rawPush(redeemScript))) {
+          throw new ScriptError("a nested SegWit scriptSig must be a single push of the witness program");
+        }
+        runWitnessProgram(nested);
+      }
+    }
+
+    if (!hadWitness && input.witness.length > 0) throw new ScriptError("witness data on a non-SegWit spend");
     trace.valid = true;
   } catch (e) {
     trace.error = e instanceof Error ? e.message : String(e);
@@ -367,13 +455,79 @@ export function verifyLegacySpend(tx: Transaction, inputIndex: number, prevScrip
   return trace;
 }
 
+interface WitnessProgram {
+  version: number;
+  program: Uint8Array;
+}
+
+function verifyWitnessProgram(
+  { version, program }: WitnessProgram,
+  witness: Uint8Array[],
+  checker: SignatureChecker,
+  run: (name: string, script: Uint8Array, stack: Stack, checker: SignatureChecker) => void,
+  trace: SpendTrace,
+  setStack: (stack: Stack) => void,
+): void {
+  if (version === 0) {
+    let script: Uint8Array;
+    let name: string;
+    let stack: Stack;
+
+    if (program.length === 20) {
+      // P2WPKH: the witness is [signature, pubkey], checked by an implied P2PKH script.
+      if (witness.length !== 2) throw new ScriptError("P2WPKH witness must have exactly 2 items");
+      script = concatBytes(Uint8Array.of(OP.OP_DUP, OP.OP_HASH160, 0x14), program, Uint8Array.of(OP.OP_EQUALVERIFY, OP.OP_CHECKSIG));
+      name = "witness (P2WPKH)";
+      stack = witness.slice();
+    } else if (program.length === 32) {
+      // P2WSH: the last witness item is the script, whose hash must match the program.
+      const witnessScript = witness[witness.length - 1];
+      if (!witnessScript) throw new ScriptError("P2WSH witness is empty");
+      if (witnessScript.length > 10_000) throw new ScriptError("witness script is too large");
+      if (bytesToHex(sha256(witnessScript)) !== bytesToHex(program)) {
+        throw new ScriptError("witness script does not hash to the witness program");
+      }
+      script = witnessScript;
+      name = "witness (P2WSH)";
+      stack = witness.slice(0, -1);
+    } else {
+      throw new ScriptError("a version 0 witness program must be 20 or 32 bytes");
+    }
+
+    if (stack.some((item) => item.length > MAX_ELEMENT_SIZE)) throw new ScriptError("witness item exceeds 520 bytes");
+    setStack(stack);
+    run(name, script, stack, checker);
+    // SegWit has a built-in "clean stack" rule: exactly one item must remain, and it must be true.
+    if (stack.length !== 1) throw new ScriptError("witness script must leave exactly one item on the stack");
+    if (!castToBool(stack[0]!)) throw new ScriptError("witness script finished with a false result");
+    return;
+  }
+
+  if (version === 1 && program.length === 32) {
+    throw new ScriptError("Taproot (witness v1) spends are not supported yet");
+  }
+
+  // Unknown future versions are deliberately unconstrained so they can be soft-forked in later.
+  trace.notes.push(`Witness version ${version} is not defined yet, so consensus treats this output as spendable by anyone.`);
+}
+
+/** Recognises "OP_n <2 to 40 bytes>": a SegWit output script (BIP141). */
+export function parseWitnessProgram(script: Uint8Array): WitnessProgram | null {
+  if (script.length < 4 || script.length > 42) return null;
+  const first = script[0]!;
+  const version = first === OP.OP_0 ? 0 : first >= OP.OP_1 && first <= OP.OP_16 ? first - OP.OP_1 + 1 : -1;
+  if (version < 0 || script[1] !== script.length - 2) return null;
+  return { version, program: script.slice(2) };
+}
+
 function isP2SH(script: Uint8Array): boolean {
   return script.length === 23 && script[0] === OP.OP_HASH160 && script[1] === 0x14 && script[22] === OP.OP_EQUAL;
 }
 
-function isWitnessProgram(script: Uint8Array): boolean {
-  if (script.length < 4 || script.length > 42) return false;
-  const version = script[0]!;
-  const isVersionOp = version === OP.OP_0 || (version >= OP.OP_1 && version <= OP.OP_16);
-  return isVersionOp && script[1]! === script.length - 2;
+function isPushOnly(script: Uint8Array): boolean {
+  try {
+    return parseScript(script).every((op) => op.code <= OP.OP_16);
+  } catch {
+    return false;
+  }
 }

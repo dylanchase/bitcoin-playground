@@ -1,3 +1,4 @@
+import { concatBytes, hexToBytes, reverseBytes } from "./bytes";
 import { sha256d } from "./hash";
 import { ByteWriter } from "./reader";
 import { serializeTransaction, type Transaction, type TxInput, type TxOutput } from "./transaction";
@@ -62,4 +63,65 @@ export function legacySignatureHash(
     .writeUint32(hashType >>> 0)
     .toBytes();
   return sha256d(preimage);
+}
+
+const ZERO_HASH = new Uint8Array(32);
+
+/**
+ * The SegWit v0 signature hash (BIP143).
+ *
+ * Unlike the legacy algorithm, this one hashes the transaction's parts once
+ * (prevouts, sequences, outputs) and reuses those digests for every input, so
+ * signing N inputs is linear instead of quadratic. It also commits to the
+ * *amount* being spent, which lets hardware wallets verify the fee without
+ * seeing the previous transactions.
+ */
+export function segwitV0SignatureHash(
+  tx: Transaction,
+  inputIndex: number,
+  scriptCode: Uint8Array,
+  value: bigint,
+  hashType: number,
+): Uint8Array {
+  const input = tx.inputs[inputIndex];
+  if (!input) throw new Error("no such input");
+
+  const base = hashType & 0x1f;
+  const anyoneCanPay = (hashType & SIGHASH_ANYONECANPAY) !== 0;
+  const single = base === SIGHASH_SINGLE;
+  const none = base === SIGHASH_NONE;
+
+  const outpoint = (i: TxInput) =>
+    new ByteWriter().writeBytes(reverseBytes(hexToBytes(i.prevTxid))).writeUint32(i.vout).toBytes();
+  const serializeOutput = (o: TxOutput) =>
+    new ByteWriter().writeInt64(o.value).writeVarBytes(o.scriptPubKey).toBytes();
+
+  const hashPrevouts = anyoneCanPay ? ZERO_HASH : sha256d(concatBytes(...tx.inputs.map(outpoint)));
+
+  const hashSequence =
+    anyoneCanPay || single || none
+      ? ZERO_HASH
+      : sha256d(concatBytes(...tx.inputs.map((i) => new ByteWriter().writeUint32(i.sequence).toBytes())));
+
+  let hashOutputs: Uint8Array = ZERO_HASH;
+  if (!single && !none) {
+    hashOutputs = sha256d(concatBytes(...tx.outputs.map(serializeOutput)));
+  } else if (single && inputIndex < tx.outputs.length) {
+    hashOutputs = sha256d(serializeOutput(tx.outputs[inputIndex]!));
+  }
+
+  return sha256d(
+    new ByteWriter()
+      .writeInt32(tx.version)
+      .writeBytes(hashPrevouts)
+      .writeBytes(hashSequence)
+      .writeBytes(outpoint(input))
+      .writeVarBytes(scriptCode)
+      .writeInt64(value)
+      .writeUint32(input.sequence)
+      .writeBytes(hashOutputs)
+      .writeUint32(tx.lockTime)
+      .writeUint32(hashType >>> 0)
+      .toBytes(),
+  );
 }

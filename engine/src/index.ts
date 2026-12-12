@@ -1,6 +1,6 @@
 export { bytesToHex, concatBytes, hexToBytes, reverseBytes } from "./bytes";
 export { readCompactSize, writeCompactSize } from "./varint";
-export { hashToDisplayHex, sha256, sha256d } from "./hash";
+export { hash160, hashToDisplayHex, sha256, sha256d } from "./hash";
 export { ByteReader, ByteWriter } from "./reader";
 export {
   hasWitness,
@@ -29,10 +29,17 @@ export {
 export type { ScriptOp } from "./script";
 export {
   legacySignatureHash,
+  segwitV0SignatureHash,
   SIGHASH_ALL,
   SIGHASH_ANYONECANPAY,
   SIGHASH_NONE,
   SIGHASH_SINGLE,
 } from "./sighash";
-export { executeScript, legacySignatureChecker, verifyLegacySpend } from "./interpreter";
-export type { ScriptStep, SignatureChecker, SpendTrace } from "./interpreter";
+export {
+  executeScript,
+  legacySignatureChecker,
+  parseWitnessProgram,
+  segwitV0SignatureChecker,
+  verifySpend,
+} from "./interpreter";
+export type { PrevOutput, ScriptStep, SignatureChecker, SpendPhase, SpendTrace } from "./interpreter";

@@ -17,13 +17,16 @@ import {
   ScriptError,
   scriptFromAsm,
   scriptToAsm,
-  verifyLegacySpend,
+  verifySpend,
   type SignatureChecker,
   type Transaction,
 } from "./index";
 
-const neverChecker: SignatureChecker = { check: () => false };
-const alwaysChecker: SignatureChecker = { check: () => true };
+const neverChecker: SignatureChecker = { sigVersion: "base", check: () => false };
+const alwaysChecker: SignatureChecker = { sigVersion: "base", check: () => true };
+
+const verifyLegacySpend = (tx: Transaction, inputIndex: number, scriptPubKey: Uint8Array) =>
+  verifySpend(tx, inputIndex, { scriptPubKey, value: 0n });
 
 /** Runs a script from asm and returns the final stack as hex. */
 function run(asm: string, checker = neverChecker): string[] {
