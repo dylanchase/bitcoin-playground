@@ -61,7 +61,7 @@ script, witness) are shown as tabs. Each opcode gets a one-line explanation.
 
 ### M2. Three-level object view
 
-*Status: built, not yet deployed.* Beginner / Detail / Raw views of any transaction:
+*Status: built and deployed* to https://dylanchase.github.io/bitcoin-playground/ via GitHub Pages. Beginner / Detail / Raw views of any transaction:
 loaded by id (inputs looked up automatically unless there are more than 10) or pasted
 as hex (stays offline until you click "look up the inputs"). Addresses, script types,
 fee and fee rate, and byte-annotated hex with hover explanations. The engine has
@@ -78,8 +78,7 @@ Every transaction shown as plain English, fields, and byte-annotated hex
 - Teaches: transaction anatomy, address formats, fees.
 - **Done when:** a pasted transaction shows addresses, type labels, fee and
   fee rate, with every byte accounted for.
-- **Ship point:** deploy a static site here (see decisions) so there is
-  something public to share.
+- **Ship point:** deployed (GitHub Pages workflow in `.github/workflows/deploy.yml`).
 
 ### M3. Blocks and the live chain
 

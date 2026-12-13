@@ -3,6 +3,8 @@
 Learn Bitcoin by doing: explore the real chain, then build and break things in a
 private sandbox chain that runs entirely in your browser.
 
+**Live site: https://dylanchase.github.io/bitcoin-playground/** (rebuilt and redeployed on every push to `main`, only if the tests pass)
+
 ## Layout
 
 ```
