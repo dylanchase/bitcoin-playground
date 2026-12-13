@@ -33,6 +33,46 @@ type Stack = Uint8Array[];
 export interface SignatureChecker {
   readonly sigVersion: "base" | "witness_v0";
   check(signature: Uint8Array, publicKey: Uint8Array, scriptCode: Uint8Array): boolean;
+  /** OP_CHECKLOCKTIMEVERIFY: is the transaction's absolute locktime at least `lockTime`? */
+  checkLockTime(lockTime: number): boolean;
+  /** OP_CHECKSEQUENCEVERIFY: has this input waited at least `sequence` (blocks or time)? */
+  checkSequence(sequence: number): boolean;
+}
+
+const LOCKTIME_THRESHOLD = 500_000_000; // below: a block height. At or above: a unix timestamp.
+const SEQUENCE_FINAL = 0xffffffff;
+// BIP68 bits of an input's sequence number. Bigints, because script numbers can exceed 32 bits.
+const SEQUENCE_DISABLE_FLAG = 1n << 31n; // set: no relative timelock
+const SEQUENCE_TYPE_FLAG = 1n << 22n; // set: counted in 512-second units, not blocks
+const SEQUENCE_VALUE_MASK = 0xffffn;
+
+/**
+ * The two timelock checks, which look at the transaction around the script rather
+ * than at the stack. They are what makes "this money cannot move until later" enforceable.
+ */
+function timelockChecks(tx: Transaction, inputIndex: number) {
+  return {
+    // BIP65
+    checkLockTime(lockTime: number): boolean {
+      // A height can only be compared with a height, and a time with a time.
+      if (tx.lockTime < LOCKTIME_THRESHOLD !== lockTime < LOCKTIME_THRESHOLD) return false;
+      if (lockTime > tx.lockTime) return false;
+      // If every input were final, the transaction's locktime would be ignored entirely,
+      // so the script's requirement would mean nothing. Insist this input is not final.
+      return tx.inputs[inputIndex]!.sequence !== SEQUENCE_FINAL;
+    },
+    // BIP112
+    checkSequence(sequence: number): boolean {
+      const inputSequence = BigInt(tx.inputs[inputIndex]!.sequence);
+      if (tx.version >>> 0 < 2) return false; // relative timelocks need version 2 or higher
+      if ((inputSequence & SEQUENCE_DISABLE_FLAG) !== 0n) return false;
+      const mask = SEQUENCE_TYPE_FLAG | SEQUENCE_VALUE_MASK;
+      const have = inputSequence & mask;
+      const want = BigInt(sequence) & mask;
+      if (have < SEQUENCE_TYPE_FLAG !== want < SEQUENCE_TYPE_FLAG) return false; // blocks vs time
+      return want <= have;
+    },
+  };
 }
 
 function verifyEcdsa(signature: Uint8Array, hashFor: (hashType: number) => Uint8Array, publicKey: Uint8Array): boolean {
@@ -53,6 +93,7 @@ export function legacySignatureChecker(tx: Transaction, inputIndex: number): Sig
     sigVersion: "base",
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => legacySignatureHash(tx, inputIndex, scriptCode, ht), publicKey),
+    ...timelockChecks(tx, inputIndex),
   };
 }
 
@@ -62,6 +103,7 @@ export function segwitV0SignatureChecker(tx: Transaction, inputIndex: number, va
     sigVersion: "witness_v0",
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => segwitV0SignatureHash(tx, inputIndex, scriptCode, value, ht), publicKey),
+    ...timelockChecks(tx, inputIndex),
   };
 }
 
@@ -214,6 +256,21 @@ export function executeScript(
     if (code >= OP.OP_1 && code <= OP.OP_16) return push(encodeScriptNum(code - OP.OP_1 + 1));
 
     switch (code) {
+      case OP.OP_CHECKLOCKTIMEVERIFY: {
+        // Unlike most opcodes it does not pop: the number stays, so scripts add OP_DROP.
+        const lockTime = decodeScriptNum(top(1), 5);
+        if (lockTime < 0) throw new ScriptError("negative locktime");
+        if (!checker.checkLockTime(lockTime)) throw new ScriptError("locktime requirement not satisfied");
+        return;
+      }
+      case OP.OP_CHECKSEQUENCEVERIFY: {
+        const sequence = decodeScriptNum(top(1), 5);
+        if (sequence < 0) throw new ScriptError("negative sequence");
+        if ((BigInt(sequence) & SEQUENCE_DISABLE_FLAG) !== 0n) return; // disabled: acts as a no-op
+        if (!checker.checkSequence(sequence)) throw new ScriptError("sequence requirement not satisfied");
+        return;
+      }
+
       case OP.OP_NOP:
       case OP.OP_NOP1:
       case OP.OP_NOP4: case OP.OP_NOP5: case OP.OP_NOP6: case OP.OP_NOP7: case OP.OP_NOP8: case OP.OP_NOP9: case OP.OP_NOP10:
@@ -362,7 +419,7 @@ export function executeScript(
       }
     }
 
-    throw new NotImplementedError(`${opcodeName(code)} is not implemented yet`);
+    throw new ScriptError(`${opcodeName(code)} is not a valid instruction when executed`);
   }
 }
 

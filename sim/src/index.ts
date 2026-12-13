@@ -4,10 +4,14 @@
  * Consensus rules (what makes a block or transaction valid) live in `engine`.
  * This package builds on them to simulate a node on a private regtest chain:
  *
- *   - mempool: which transactions are accepted and in what fee-rate order
- *   - miner: assembling blocks from the mempool and finding proof of work
- *   - wallets: keys, addresses, coin selection, signing
- *
- * Planned in docs/PLAN.md, milestone M4. Nothing here yet.
+ *   - keys and signing: named test keys, signatures (here)
+ *   - the script lab: run any script against a pretend transaction (here)
+ *   - mempool, miner, wallets: planned for milestone M4
  */
-export {};
+export { signLegacyInput } from "./sign";
+export { isTestKeyName, TEST_KEY_NAMES, testKey } from "./testKeys";
+export type { TestKey, TestKeyName } from "./testKeys";
+export { runLab } from "./lab";
+export type { LabInput, LabResult } from "./lab";
+export { PRESETS } from "./labPresets";
+export type { Expectation, LabPreset, LabTweak } from "./labPresets";

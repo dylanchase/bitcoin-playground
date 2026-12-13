@@ -12,6 +12,7 @@
   "dependencies": {
     "@playground/data": "*",
     "@playground/engine": "*",
+    "@playground/sim": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

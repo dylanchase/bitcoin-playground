@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ScriptLab } from "./ScriptLab";
 import { SpendViewer } from "./SpendViewer";
 import { TransactionDecoder } from "./TransactionDecoder";
 import type { ViewMode } from "./ViewToggle";
@@ -39,10 +40,13 @@ export function App() {
             {tool === "spend" ? <SpendViewer /> : <TransactionDecoder mode={mode} setMode={setMode} />}
           </>
         ) : (
-          <section>
-            <h2>Sandbox</h2>
-            <p>A private chain you can build on and break will live here.</p>
-          </section>
+          <>
+            <nav className="subnav" aria-label="Sandbox tools">
+              <button aria-pressed={true}>Script lab</button>
+            </nav>
+            <ScriptLab />
+            <p className="small">A private chain with wallets and transactions you can build on and break is coming here too.</p>
+          </>
         )}
       </main>
     </div>

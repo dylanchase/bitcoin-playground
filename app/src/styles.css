@@ -247,3 +247,13 @@ table.spans td { padding: 0.25rem 0.5rem; border-top: 1px solid #8883; vertical-
 table.spans tr.on td { background: #f7931a22; }
 td.num { font-family: ui-monospace, monospace; white-space: nowrap; }
 .swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 0.2rem; margin-right: 0.4rem; vertical-align: middle; }
+
+/* script lab */
+.lab-editors { display: grid; gap: 0.75rem; margin: 0.75rem 0; }
+.lab-settings { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem; }
+.field { display: flex; flex-direction: column; gap: 0.25rem; }
+.field > span { font-size: 0.85rem; font-weight: 600; }
+.field small { opacity: 0.7; }
+.field small.error { opacity: 1; }
+.lab-settings .field input { width: 11rem; }
+.lab-editors textarea { font-family: ui-monospace, monospace; width: 100%; box-sizing: border-box; }

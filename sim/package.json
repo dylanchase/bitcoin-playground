@@ -10,6 +10,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@noble/curves": "^2.5.0",
     "@playground/engine": "*"
   },
   "devDependencies": {

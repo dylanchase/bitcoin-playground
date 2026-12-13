@@ -17,13 +17,24 @@ import {
   ScriptError,
   scriptFromAsm,
   scriptToAsm,
+  segwitV0SignatureChecker,
   verifySpend,
   type SignatureChecker,
   type Transaction,
 } from "./index";
 
-const neverChecker: SignatureChecker = { sigVersion: "base", check: () => false };
-const alwaysChecker: SignatureChecker = { sigVersion: "base", check: () => true };
+const neverChecker: SignatureChecker = {
+  sigVersion: "base",
+  check: () => false,
+  checkLockTime: () => false,
+  checkSequence: () => false,
+};
+const alwaysChecker: SignatureChecker = {
+  sigVersion: "base",
+  check: () => true,
+  checkLockTime: () => true,
+  checkSequence: () => true,
+};
 
 const verifyLegacySpend = (tx: Transaction, inputIndex: number, scriptPubKey: Uint8Array) =>
   verifySpend(tx, inputIndex, { scriptPubKey, value: 0n });
@@ -153,8 +164,10 @@ describe("interpreter", () => {
     expect(() => run("OP_0 OP_IF OP_CAT OP_ENDIF")).toThrow(/disabled/);
   });
 
-  it("says so when an opcode is not built yet", () => {
-    expect(() => run("OP_CHECKLOCKTIMEVERIFY")).toThrow(/not implemented/);
+  it("fails on opcodes that are not valid to execute", () => {
+    expect(() => run("OP_RESERVED")).toThrow(/not a valid instruction/);
+    expect(() => run("OP_VER")).toThrow(/not a valid instruction/);
+    expect(() => run("OP_CHECKSIGADD")).toThrow(/not a valid instruction/); // tapscript only
   });
 
   it("records a trace, including skipped branches", () => {
@@ -291,5 +304,120 @@ describe("trace of a failing script", () => {
     const trace = verifySpend(tx, 0, { scriptPubKey: script, value: 0n });
     expect(trace.valid).toBe(true);
     expect(trace.phases[1]!.script).toEqual(script);
+  });
+});
+
+describe("timelocks (BIP65 and BIP112)", () => {
+  /** Runs a locking script, unlocked with nothing, inside a transaction with the given fields. */
+  function lock(asm: string, tx: { version?: number; lockTime?: number; sequence?: number }) {
+    const spend: Transaction = {
+      version: tx.version ?? 2,
+      inputs: [
+        { prevTxid: "55".repeat(32), vout: 0, scriptSig: new Uint8Array(), sequence: tx.sequence ?? 0, witness: [] },
+      ],
+      outputs: [],
+      lockTime: tx.lockTime ?? 0,
+    };
+    return verifySpend(spend, 0, { scriptPubKey: scriptFromAsm(asm), value: 0n });
+  }
+  const CLTV = "OP_CHECKLOCKTIMEVERIFY OP_DROP OP_1";
+  const CSV = "OP_CHECKSEQUENCEVERIFY OP_DROP OP_1";
+
+  describe("OP_CHECKLOCKTIMEVERIFY", () => {
+    it("passes once the transaction's locktime reaches the script's", () => {
+      expect(lock(`OP_5 ${CLTV}`, { lockTime: 5 }).valid).toBe(true);
+      expect(lock(`OP_5 ${CLTV}`, { lockTime: 100 }).valid).toBe(true);
+    });
+
+    it("fails before that", () => {
+      const result = lock(`OP_5 ${CLTV}`, { lockTime: 4 });
+      expect(result.valid).toBe(false);
+      expect(result.error).toMatch(/locktime requirement/);
+    });
+
+    it("fails if the input is final, because then locktime is ignored altogether", () => {
+      expect(lock(`OP_5 ${CLTV}`, { lockTime: 100, sequence: 0xffffffff }).valid).toBe(false);
+      expect(lock(`OP_5 ${CLTV}`, { lockTime: 100, sequence: 0xfffffffe }).valid).toBe(true);
+    });
+
+    it("will not compare a block height with a timestamp", () => {
+      // 500000100 is a timestamp (at or above 500,000,000); the transaction locktime 100 is a height.
+      const asTime = bytesToHex(encodeScriptNum(500_000_100));
+      expect(lock(`${asTime} ${CLTV}`, { lockTime: 100 }).valid).toBe(false);
+      expect(lock(`OP_5 ${CLTV}`, { lockTime: 500_000_200 }).valid).toBe(false);
+    });
+
+    it("accepts a timestamp locktime against a timestamp script", () => {
+      const asTime = bytesToHex(encodeScriptNum(500_000_100));
+      expect(lock(`${asTime} ${CLTV}`, { lockTime: 500_000_200 }).valid).toBe(true);
+      expect(lock(`${asTime} ${CLTV}`, { lockTime: 500_000_099 }).valid).toBe(false);
+    });
+
+    it("fails on a negative number or an empty stack", () => {
+      expect(lock(`OP_1NEGATE ${CLTV}`, { lockTime: 100 }).error).toMatch(/negative/);
+      expect(lock("OP_CHECKLOCKTIMEVERIFY", { lockTime: 100 }).error).toMatch(/underflow/);
+    });
+
+    it("leaves the number on the stack", () => {
+      const result = lock("OP_5 OP_CHECKLOCKTIMEVERIFY", { lockTime: 5 });
+      expect(result.valid).toBe(true);
+      expect(result.finalStack).toEqual(["05"]);
+    });
+
+    it("can never be satisfied by a number above the largest possible locktime", () => {
+      const huge = bytesToHex(encodeScriptNum(2 ** 32)); // five bytes
+      expect(lock(`${huge} ${CLTV}`, { lockTime: 0xffffffff }).valid).toBe(false);
+    });
+  });
+
+  describe("OP_CHECKSEQUENCEVERIFY", () => {
+    it("passes once the input has waited long enough", () => {
+      expect(lock(`OP_10 ${CSV}`, { sequence: 10 }).valid).toBe(true);
+      expect(lock(`OP_10 ${CSV}`, { sequence: 11 }).valid).toBe(true);
+    });
+
+    it("fails if it has not waited long enough", () => {
+      const result = lock(`OP_10 ${CSV}`, { sequence: 9 });
+      expect(result.valid).toBe(false);
+      expect(result.error).toMatch(/sequence requirement/);
+    });
+
+    it("needs a version 2 transaction", () => {
+      expect(lock(`OP_10 ${CSV}`, { sequence: 10, version: 1 }).valid).toBe(false);
+      expect(lock(`OP_10 ${CSV}`, { sequence: 10, version: 2 }).valid).toBe(true);
+    });
+
+    it("fails if the input itself turns relative timelocks off", () => {
+      expect(lock(`OP_10 ${CSV}`, { sequence: 0x80000000 + 10 }).valid).toBe(false);
+    });
+
+    it("is a no-op if the script's own disable bit is set", () => {
+      const disabled = bytesToHex(encodeScriptNum(0x80000000)); // 2^31, a five-byte script number
+      expect(lock(`${disabled} ${CSV}`, { sequence: 0xffffffff, version: 1 }).valid).toBe(true);
+    });
+
+    it("will not compare blocks with time", () => {
+      const timeBased = bytesToHex(encodeScriptNum(0x400000 + 10)); // type flag (bit 22) set: ten 512-second units
+      expect(lock(`${timeBased} ${CSV}`, { sequence: 20 }).valid).toBe(false);
+      expect(lock(`${timeBased} ${CSV}`, { sequence: 0x400000 + 20 }).valid).toBe(true);
+      expect(lock(`${timeBased} ${CSV}`, { sequence: 0x400000 + 5 }).valid).toBe(false);
+    });
+
+    it("fails on a negative number", () => {
+      expect(lock(`OP_1NEGATE ${CSV}`, { sequence: 10 }).error).toMatch(/negative/);
+    });
+
+    it("works inside SegWit scripts too", () => {
+      const tx: Transaction = {
+        version: 2,
+        inputs: [{ prevTxid: "55".repeat(32), vout: 0, scriptSig: new Uint8Array(), sequence: 10, witness: [] }],
+        outputs: [],
+        lockTime: 0,
+      };
+      const checker = segwitV0SignatureChecker(tx, 0, 1000n);
+      const stack: Uint8Array[] = [];
+      executeScript(scriptFromAsm(`OP_10 ${CSV}`), stack, checker);
+      expect(stack.map(bytesToHex)).toEqual(["01"]);
+    });
   });
 });

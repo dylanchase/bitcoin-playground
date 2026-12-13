@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (401 engine tests):
+Done and tested against real mainnet transactions (417 engine tests, 37 sim tests):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -25,14 +25,17 @@ Done and tested against real mainnet transactions (401 engine tests):
 - Addresses: Base58Check, Bech32 and Bech32m, `classifyScript`, `scriptToAddress` and
   `addressToScript`, checked against 119 real output scripts and the BIP173/350 vectors
 - Parsing with spans (which bytes mean what), fee and fee rate
+- Timelocks: `OP_CHECKLOCKTIMEVERIFY` (BIP65) and `OP_CHECKSEQUENCEVERIFY` (BIP68/112)
 - Spends: `verifySpend` for P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH and
   nested SegWit. Taproot reports "not supported yet".
 - App: the three-level transaction decoder (M2) and the spend viewer (M1): pick a real
   transaction, step through its scripts with the stack drawn before and after each step
+- Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
+  with real signatures from named test keys, step through. Nine presets, each with
+  "try this" tweaks whose outcomes the tests pin down.
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: Taproot, timelocks (`CLTV`/`CSV`), blocks, addresses, the sandbox
-chain, any experiments, any plain-English explanations.
+Not built: Taproot, blocks, the sandbox chain, the experiment format.
 
 ## Milestones
 
@@ -135,6 +138,8 @@ Each is hypothesis, action, observation, explanation. See decision 3.
 
 ### M6. Script lab, multisig and timelocks
 
+*Status: lab and timelock opcodes built, not yet deployed. Three items are deferred, see the end of this section.*
+
 *Moved up: scripts and signatures are the author's top learning priority.*
 
 - A script editor: asm in, stack in, step through, with presets.
@@ -143,6 +148,14 @@ Each is hypothesis, action, observation, explanation. See decision 3.
   and the transaction locktime/sequence rules in block validation.
 - Experiments: "2-of-3 vault", "money that can't move until block N".
 - **Done when:** those experiments play through, with CLTV/CSV covered by tests.
+
+**What shipped, and what moved.** The lab runs legacy-style scripts with real ECDSA
+signatures. Both named experiments exist as presets (the 2-of-3 multisig, the vault,
+and "locked until block 500"). CLTV/CSV are covered by tests of the BIP rules, but
+those tests are hand-built cases, not real-chain or Core vectors: T1 adds Core's. Moved
+to later milestones: the **P2WSH 2-of-3 builder** and spending a real UTXO need the
+sandbox's transaction builder (M4); the **experiment format** is M5; the
+**locktime/sequence checks at block level** belong with block validation (M3/M4).
 
 ### M7. Taproot
 
