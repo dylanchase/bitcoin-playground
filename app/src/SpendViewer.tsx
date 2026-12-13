@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createMempoolSpaceSource, fetchTransaction, resolvePrevout } from "@playground/data";
+import { fetchTransaction, resolvePrevout } from "@playground/data";
 import {
   isCoinbase,
   opToAsm,
@@ -14,8 +14,7 @@ import {
 import { describeOp, PHASE_DESCRIPTIONS } from "./content/opcodes";
 import { formatBtc, shortHex } from "./format";
 import { SPEND_SAMPLES } from "./spendSamples";
-
-const source = createMempoolSpaceSource();
+import { source } from "./source";
 
 interface Loaded {
   txid: string;

@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "./fixtures/real-transactions.json";
+import spendFixtures from "./fixtures/real-spends.json";
 import {
   bytesToHex,
+  feeRate,
   hasWitness,
   hexToBytes,
   parseTransaction,
+  parseTransactionWithSpans,
   serializeTransaction,
+  transactionFee,
   transactionSize,
   txid,
   wtxid,
@@ -91,5 +95,66 @@ describe("parser strictness", () => {
 
   it("accepts hex given as bytes too", () => {
     expect(txid(parseTransaction(hexToBytes(legacy)))).toBe(txid(parseTransaction(legacy)));
+  });
+});
+
+describe("byte spans", () => {
+  const spends = fixtures; // reuse the real transactions
+  for (const fx of spends) {
+    describe(fx.kind, () => {
+      const bytes = hexToBytes(fx.hex);
+      const { tx, spans } = parseTransactionWithSpans(bytes);
+
+      it("covers every byte exactly once, in order", () => {
+        expect(spans[0]!.start).toBe(0);
+        spans.forEach((s, i) => {
+          // Empty fields (such as the scriptSig of a SegWit input) have zero length.
+          expect(s.end).toBeGreaterThanOrEqual(s.start);
+          if (i > 0) expect(s.start).toBe(spans[i - 1]!.end);
+        });
+        expect(spans.at(-1)!.end).toBe(bytes.length);
+      });
+
+      it("points at the right bytes", () => {
+        const slice = (name: string, index?: number) => {
+          const s = spans.find((x) => x.name === name && x.index === index)!;
+          return bytes.slice(s.start, s.end);
+        };
+        expect(bytesToHex(slice("version").slice().reverse())).toBe(
+          (tx.version >>> 0).toString(16).padStart(8, "0"),
+        );
+        tx.outputs.forEach((o, i) => {
+          expect(bytesToHex(slice("scriptpubkey", i))).toBe(bytesToHex(o.scriptPubKey));
+        });
+        tx.inputs.forEach((input, i) => {
+          expect(bytesToHex(slice("scriptsig", i))).toBe(bytesToHex(input.scriptSig));
+          expect(bytesToHex(slice("prev_txid", i).slice().reverse())).toBe(input.prevTxid);
+        });
+      });
+
+      it("labels the segwit marker and flag only when present", () => {
+        const names = spans.map((s) => s.name);
+        expect(names.includes("marker")).toBe(hasWitness(tx));
+        expect(names.includes("flag")).toBe(hasWitness(tx));
+      });
+    });
+  }
+});
+
+describe("fees", () => {
+  const grouped = spendFixtures;
+  for (const g of grouped) {
+    it(`${g.kind}: fee equals what the network reports`, () => {
+      const tx = parseTransaction(g.txHex);
+      const fee = transactionFee(tx, g.inputs.map((i) => ({ value: BigInt(i.prevValue) })));
+      expect(fee).toBe(BigInt(g.fee));
+      const { vsize } = transactionSize(tx);
+      expect(feeRate(fee, vsize)).toBeCloseTo(g.fee / vsize, 6);
+    });
+  }
+
+  it("needs one previous output per input", () => {
+    const tx = parseTransaction(fixtures[0]!.hex);
+    expect(() => transactionFee(tx, [])).toThrow(/one previous output/);
   });
 });

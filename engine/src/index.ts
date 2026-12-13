@@ -2,12 +2,27 @@ export { bytesToHex, concatBytes, hexToBytes, reverseBytes } from "./bytes";
 export { readCompactSize, writeCompactSize } from "./varint";
 export { hash160, hashToDisplayHex, sha256, sha256d } from "./hash";
 export { ByteReader, ByteWriter } from "./reader";
+export type { Span } from "./reader";
+export { base58CheckDecode, base58CheckEncode, base58Decode, base58Encode } from "./base58";
 export {
+  bech32Decode,
+  bech32Encode,
+  convertBits,
+  decodeSegwitAddress,
+  encodeSegwitAddress,
+} from "./bech32";
+export type { Bech32Variant } from "./bech32";
+export { addressToScript, classifyScript, scriptToAddress } from "./address";
+export type { ClassifiedScript, Network, ScriptType } from "./address";
+export {
+  feeRate,
   hasWitness,
   isCoinbase,
   parseTransaction,
+  parseTransactionWithSpans,
   readTransaction,
   serializeTransaction,
+  transactionFee,
   transactionSize,
   txid,
   wtxid,

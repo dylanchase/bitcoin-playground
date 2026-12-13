@@ -1,9 +1,27 @@
 import { readCompactSize, writeCompactSize as writeCompactSizeBytes } from "./varint";
 
+/**
+ * A named run of bytes found while parsing: which field it is, and which one of
+ * its kind (input 2, output 0, ...). Spans let a UI show "these bytes mean this".
+ */
+export interface Span {
+  start: number;
+  /** Exclusive. */
+  end: number;
+  /** A machine name such as "version", "prev_txid" or "scriptpubkey". */
+  name: string;
+  /** Which input or output, for fields that repeat. */
+  index?: number;
+  /** Which witness item, within an input. */
+  item?: number;
+}
+
 /** A cursor over a byte array. Every read is bounds-checked. */
 export class ByteReader {
   private view: DataView;
   offset = 0;
+  /** When set, parsers record the byte range of each field here. */
+  spans: Span[] | null = null;
 
   constructor(readonly bytes: Uint8Array) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -15,6 +33,19 @@ export class ByteReader {
 
   private need(n: number): void {
     if (n > this.remaining) throw new Error("unexpected end of data");
+  }
+
+  /** Runs `read` and, if recording, notes which bytes it consumed. */
+  field<T>(name: string, read: () => T, where: { index?: number; item?: number } = {}): T {
+    const start = this.offset;
+    const value = read();
+    this.record(name, start, where);
+    return value;
+  }
+
+  /** Notes that the bytes from `start` to the current offset form the field `name`. */
+  record(name: string, start: number, where: { index?: number; item?: number } = {}): void {
+    this.spans?.push({ start, end: this.offset, name, ...where });
   }
 
   readBytes(n: number): Uint8Array {

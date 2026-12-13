@@ -16,19 +16,22 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (231 tests):
+Done and tested against real mainnet transactions (401 engine tests):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
   step trace (stack, arithmetic, hashing, IF/ELSE, CHECKSIG, CHECKMULTISIG)
 - Signatures: legacy sighash, BIP143 sighash, ECDSA (curve math from `@noble/curves`)
+- Addresses: Base58Check, Bech32 and Bech32m, `classifyScript`, `scriptToAddress` and
+  `addressToScript`, checked against 119 real output scripts and the BIP173/350 vectors
+- Parsing with spans (which bytes mean what), fee and fee rate
 - Spends: `verifySpend` for P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH and
   nested SegWit. Taproot reports "not supported yet".
-- App: a transaction decoder (fields view only) and the spend viewer (M1): pick a real
+- App: the three-level transaction decoder (M2) and the spend viewer (M1): pick a real
   transaction, step through its scripts with the stack drawn before and after each step
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: plain-English labels for whole transactions (M2), Taproot, timelocks (`CLTV`/`CSV`), blocks, addresses, the sandbox
+Not built: Taproot, timelocks (`CLTV`/`CSV`), blocks, addresses, the sandbox
 chain, any experiments, any plain-English explanations.
 
 ## Milestones
@@ -57,6 +60,13 @@ script, witness) are shown as tabs. Each opcode gets a one-line explanation.
   through, and the result matches the network's view (valid).
 
 ### M2. Three-level object view
+
+*Status: built, not yet deployed.* Beginner / Detail / Raw views of any transaction:
+loaded by id (inputs looked up automatically unless there are more than 10) or pasted
+as hex (stays offline until you click "look up the inputs"). Addresses, script types,
+fee and fee rate, and byte-annotated hex with hover explanations. The engine has
+Base58Check, Bech32/Bech32m, script classification and span-reporting parsers, all
+checked against real chain data.
 
 Every transaction shown as plain English, fields, and byte-annotated hex
 (hover a field to highlight its bytes).

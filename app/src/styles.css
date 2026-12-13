@@ -213,3 +213,37 @@ code.inline {
 .top-tag { font-size: 0.6rem; text-transform: uppercase; opacity: 0.6; margin-right: 0.3rem; }
 .size { opacity: 0.6; }
 .verdict.unknown { background: #f7931a26; border: 1px solid #f7931a; }
+
+.big { font-size: 1.15rem; margin: 0 0 0.4rem; }
+.small { font-size: 0.85rem; opacity: 0.8; }
+small { opacity: 0.75; }
+h3 { margin: 1.25rem 0 0.5rem; font-size: 1.05rem; }
+
+.glossary { margin-top: 1.25rem; }
+.glossary summary { cursor: pointer; font-weight: 600; }
+.glossary dl { display: block; margin-top: 0.5rem; }
+.glossary dt { font-weight: 600; margin-top: 0.6rem; }
+.glossary dd { margin: 0.15rem 0 0; opacity: 0.85; }
+
+details summary { cursor: pointer; font-size: 0.85rem; opacity: 0.85; }
+.card dd code { display: block; margin-bottom: 0.2rem; }
+
+.hexbox {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  border: 1px solid #8884;
+  border-radius: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 1rem;
+}
+.bytes { cursor: pointer; border-radius: 0.2rem; padding: 0.1rem 0; }
+.bytes:hover, .bytes.on, .bytes:focus-visible { outline: 2px solid #f7931a; }
+
+table.spans { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+table.spans th { text-align: left; opacity: 0.7; font-weight: 600; padding: 0.3rem 0.5rem; }
+table.spans td { padding: 0.25rem 0.5rem; border-top: 1px solid #8883; vertical-align: top; }
+table.spans tr.on td { background: #f7931a22; }
+td.num { font-family: ui-monospace, monospace; white-space: nowrap; }
+.swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 0.2rem; margin-right: 0.4rem; vertical-align: middle; }

@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { SpendViewer } from "./SpendViewer";
 import { TransactionDecoder } from "./TransactionDecoder";
+import type { ViewMode } from "./ViewToggle";
 
 type Section = "explore" | "sandbox";
 type Tool = "decode" | "spend";
 
 export function App() {
   const [section, setSection] = useState<Section>("explore");
-  const [tool, setTool] = useState<Tool>("spend");
+  const [tool, setTool] = useState<Tool>("decode");
+  const [mode, setMode] = useState<ViewMode>("beginner");
 
   return (
     <div className="shell">
@@ -34,7 +36,7 @@ export function App() {
                 Decode a transaction
               </button>
             </nav>
-            {tool === "spend" ? <SpendViewer /> : <TransactionDecoder />}
+            {tool === "spend" ? <SpendViewer /> : <TransactionDecoder mode={mode} setMode={setMode} />}
           </>
         ) : (
           <section>

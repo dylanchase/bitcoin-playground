@@ -9,7 +9,8 @@
     "prevValue": 5000000000,
     "prevType": "p2pk"
    }
-  ]
+  ],
+  "fee": 0
  },
  {
   "kind": "p2wpkh (7 inputs)",
@@ -51,7 +52,8 @@
     "prevValue": 1296024,
     "prevType": "v0_p2wpkh"
    }
-  ]
+  ],
+  "fee": 110000
  },
  {
   "kind": "p2sh-p2wpkh (5 inputs)",
@@ -83,7 +85,8 @@
     "prevValue": 1052102,
     "prevType": "p2sh"
    }
-  ]
+  ],
+  "fee": 4090
  },
  {
   "kind": "p2wsh multisig",
@@ -95,7 +98,8 @@
     "prevValue": 4055068,
     "prevType": "v0_p2wsh"
    }
-  ]
+  ],
+  "fee": 2830
  },
  {
   "kind": "p2wsh multisig (2)",
@@ -107,7 +111,8 @@
     "prevValue": 3212811,
     "prevType": "v0_p2wsh"
    }
-  ]
+  ],
+  "fee": 1411
  },
  {
   "kind": "p2sh-p2wsh",
@@ -119,7 +124,8 @@
     "prevValue": 46416,
     "prevType": "p2sh"
    }
-  ]
+  ],
+  "fee": 1416
  },
  {
   "kind": "p2sh multisig",
@@ -131,7 +137,8 @@
     "prevValue": 573817728,
     "prevType": "p2sh"
    }
-  ]
+  ],
+  "fee": 1587
  },
  {
   "kind": "p2wsh script",
@@ -143,7 +150,8 @@
     "prevValue": 24346,
     "prevType": "v0_p2wsh"
    }
-  ]
+  ],
+  "fee": 223
  },
  {
   "kind": "p2pkh",
@@ -155,6 +163,7 @@
     "prevValue": 664998,
     "prevType": "p2pkh"
    }
-  ]
+  ],
+  "fee": 2951
  }
 ]

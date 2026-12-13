@@ -1,106 +1,125 @@
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
+import { fetchTransaction, resolvePrevouts } from "@playground/data";
 import {
-  bytesToHex,
-  hasWitness,
-  parseTransaction,
-  transactionSize,
-  txid,
-  wtxid,
-  type Transaction,
+  hexToBytes,
+  isCoinbase,
+  parseTransactionWithSpans,
+  type PrevOutput,
 } from "@playground/engine";
-import { formatBtc } from "./format";
-import { SAMPLES } from "./samples";
+import { DECODE_SAMPLES } from "./samples";
+import { source } from "./source";
+import { TransactionView, type DecodedTransaction } from "./TransactionView";
+import { ViewToggle, type ViewMode } from "./ViewToggle";
 
-function decode(hex: string): { tx: Transaction } | { error: string } {
-  if (!hex.trim()) return { error: "" };
-  try {
-    return { tx: parseTransaction(hex.replace(/\s+/g, "")) };
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
+const AUTO_LOOKUP_LIMIT = 10;
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function TransactionDecoder({ mode, setMode }: { mode: ViewMode; setMode: (m: ViewMode) => void }) {
+  const [text, setText] = useState("");
+  const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
+  const [prevouts, setPrevouts] = useState<PrevOutput[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [error, setError] = useState("");
+  const generation = useRef(0); // ignore answers that arrive after a newer request
+
+  async function lookup(d: DecodedTransaction, gen: number) {
+    setLookupBusy(true);
+    try {
+      const found = await resolvePrevouts(source, d.tx);
+      if (gen === generation.current) setPrevouts(found);
+    } catch (e) {
+      if (gen === generation.current) setError(`Could not look up the inputs: ${message(e)}`);
+    } finally {
+      if (gen === generation.current) setLookupBusy(false);
+    }
   }
-}
 
-export function TransactionDecoder() {
-  const [hex, setHex] = useState(SAMPLES[0]!.hex);
-  const result = useMemo(() => decode(hex), [hex]);
+  async function submit(input: string) {
+    const clean = input.replace(/\s+/g, "");
+    if (!clean) return;
+    const gen = ++generation.current;
+    setError("");
+    setPrevouts(null);
+    setBusy(true);
+    try {
+      const isTxid = /^[0-9a-fA-F]{64}$/.test(clean);
+      const hex = isTxid ? (await source.getTxHex(clean.toLowerCase())).trim() : clean;
+      const bytes = hexToBytes(hex);
+      const { tx, spans } = parseTransactionWithSpans(bytes);
+      if (gen !== generation.current) return;
+      const next = { tx, spans, bytes };
+      setDecoded(next);
+      // Loading by id already means talking to the network, so also fetch the inputs
+      // unless there are a lot of them. Pasted hex stays offline until you ask.
+      if (isTxid && !isCoinbase(tx) && tx.inputs.length <= AUTO_LOOKUP_LIMIT) void lookup(next, gen);
+    } catch (e) {
+      if (gen === generation.current) {
+        setDecoded(null);
+        setError(`Could not decode that: ${message(e)}`);
+      }
+    } finally {
+      if (gen === generation.current) setBusy(false);
+    }
+  }
 
   return (
     <section>
       <h2>Decode a transaction</h2>
-      <p>Paste a raw transaction in hex, or try a sample:</p>
+      <p>
+        Paste a transaction id to fetch a real one, or paste raw transaction hex to decode it right here without
+        asking anyone. Then choose how much detail you want.
+      </p>
+
       <div className="row">
-        {SAMPLES.map((s) => (
-          <button key={s.label} onClick={() => setHex(s.hex)}>
+        {DECODE_SAMPLES.map((s) => (
+          <button
+            key={s.txid}
+            onClick={() => {
+              setText(s.txid);
+              void submit(s.txid);
+            }}
+            disabled={busy}
+          >
             {s.label}
           </button>
         ))}
       </div>
-      <textarea
-        value={hex}
-        onChange={(e) => setHex(e.target.value)}
-        rows={5}
-        spellCheck={false}
-        aria-label="Raw transaction hex"
-      />
 
-      {"error" in result ? (
-        result.error && <p className="error">Could not decode: {result.error}</p>
-      ) : (
-        <Decoded tx={result.tx} />
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit(text);
+        }}
+      >
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="A transaction id, or raw transaction hex"
+          spellCheck={false}
+          aria-label="Transaction id or raw hex"
+        />
+        <button type="submit" disabled={busy}>
+          Decode
+        </button>
+      </form>
+
+      {error && <p className="error">{error}</p>}
+      {busy && <p>Loading…</p>}
+
+      {decoded && (
+        <>
+          <ViewToggle mode={mode} onChange={setMode} />
+          <TransactionView
+            decoded={decoded}
+            mode={mode}
+            prevouts={prevouts}
+            lookupBusy={lookupBusy}
+            onLookup={() => void lookup(decoded, generation.current)}
+          />
+        </>
       )}
     </section>
-  );
-}
-
-function Decoded({ tx }: { tx: Transaction }) {
-  const size = transactionSize(tx);
-  const total = tx.outputs.reduce((n, o) => n + o.value, 0n);
-  return (
-    <div className="decoded">
-      <dl>
-        <dt>txid</dt>
-        <dd><code>{txid(tx)}</code></dd>
-        {hasWitness(tx) && (
-          <>
-            <dt>wtxid</dt>
-            <dd><code>{wtxid(tx)}</code></dd>
-          </>
-        )}
-        <dt>version</dt>
-        <dd>{tx.version}</dd>
-        <dt>size</dt>
-        <dd>
-          {size.size} bytes, {size.weight} weight units, {size.vsize} vbytes
-        </dd>
-        <dt>locktime</dt>
-        <dd>{tx.lockTime}</dd>
-      </dl>
-
-      <h3>Inputs ({tx.inputs.length})</h3>
-      {tx.inputs.map((input, i) => (
-        <div className="card" key={i}>
-          <div>Spends output #{input.vout} of</div>
-          <code>{input.prevTxid}</code>
-          <div>sequence {input.sequence.toString(16).padStart(8, "0")}</div>
-          <div>scriptSig: <code>{bytesToHex(input.scriptSig) || "(empty)"}</code></div>
-          {input.witness.length > 0 && (
-            <div>
-              witness: {input.witness.length} items
-              {input.witness.map((item, j) => (
-                <code key={j}>{bytesToHex(item)}</code>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
-
-      <h3>Outputs ({tx.outputs.length}), {formatBtc(total)} BTC in total</h3>
-      {tx.outputs.map((output, i) => (
-        <div className="card" key={i}>
-          <div>{formatBtc(output.value)} BTC</div>
-          <div>scriptPubKey: <code>{bytesToHex(output.scriptPubKey)}</code></div>
-        </div>
-      ))}
-    </div>
   );
 }
