@@ -25,7 +25,7 @@ export const FEE_HELP =
   "The fee is not a separate field: it is whatever the inputs bring in that the outputs do not take out. A miner keeps it. Fees are charged by size, not by amount: sending a million dollars costs the same as sending one, but a transaction with more inputs is bigger and costs more. 'sat/vB' means satoshis per virtual byte; this chain's nodes refuse anything under 1.";
 
 export const DOUBLE_SPEND_HELP =
-  "A coin can only be spent once. If you try to spend the same coin in two different transactions, the nodes keep the first one they saw and refuse the other. This is exactly what the network does, millions of times a day, to everyone who tries to cheat.";
+  "A coin can only be spent once. If you try to spend the same coin in two different transactions, the nodes keep the first one they saw and refuse the other. The one exception is a payment that said it can be replaced, and only by one that pays much more: that is how a stuck payment gets bumped. So the second button works, and it redirects the money. This is why a payment with no confirmations is not final (see the experiments).";
 
 export const SHARED_WALLET_HELP =
   "A shared wallet needs several people to agree. In a multisig, 2-of-3 means any two of three keys must sign: one lost or stolen key is not enough to lose the money, nor to spend it. Pay to one, send from it, and untick a signer to see a node refuse an under-signed payment. The Taproot versions do the same job, but on the chain a Taproot payment looks like any other one, and only the keys that were used are revealed.";

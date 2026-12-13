@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createSandboxSource } from "@playground/data";
 import { REGTEST_BITS } from "@playground/engine";
 import { SandboxChain } from "@playground/sim";
+import { ExperimentsPage } from "./ExperimentsPage";
 import { SandboxPanel, useChain } from "./SandboxPanel";
 import { BlockExplorer } from "./BlockExplorer";
 import { ScriptLab } from "./ScriptLab";
@@ -11,7 +12,7 @@ import type { ViewMode } from "./ViewToggle";
 
 type Section = "explore" | "sandbox";
 type Tool = "blocks" | "decode" | "spend";
-type SandboxTool = "chain" | "blocks" | "decode" | "lab";
+type SandboxTool = "experiments" | "chain" | "blocks" | "decode" | "lab";
 
 export function App() {
   const [section, setSection] = useState<Section>("explore");
@@ -27,7 +28,7 @@ export function App() {
   const [sandbox, setSandbox] = useState(() => new SandboxChain());
   const sandboxVersion = useChain(sandbox);
   const sandboxSource = useMemo(() => createSandboxSource(sandbox), [sandbox]);
-  const [sandboxTool, setSandboxTool] = useState<SandboxTool>("chain");
+  const [sandboxTool, setSandboxTool] = useState<SandboxTool>("experiments");
   const [sandboxTx, setSandboxTx] = useState<{ txid: string; n: number } | null>(null);
   const decodeInSandbox = (txid: string) => {
     setSandboxTx((old) => ({ txid, n: (old?.n ?? 0) + 1 }));
@@ -69,6 +70,9 @@ export function App() {
         ) : (
           <>
             <nav className="subnav" aria-label="Sandbox tools">
+              <button aria-pressed={sandboxTool === "experiments"} onClick={() => setSandboxTool("experiments")}>
+                Experiments
+              </button>
               <button aria-pressed={sandboxTool === "chain"} onClick={() => setSandboxTool("chain")}>
                 Wallets and mining
               </button>
@@ -82,6 +86,14 @@ export function App() {
                 Script lab
               </button>
             </nav>
+            {sandboxTool === "experiments" && (
+              <ExperimentsPage
+                onOpenChain={(chain) => {
+                  setSandbox(chain);
+                  setSandboxTool("chain");
+                }}
+              />
+            )}
             {sandboxTool === "chain" && <SandboxPanel chain={sandbox} onReset={() => setSandbox(new SandboxChain())} onDecode={decodeInSandbox} />}
             {sandboxTool === "blocks" && (
               <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />

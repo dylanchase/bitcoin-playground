@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (691 engine tests, 88 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (691 engine tests, 114 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -47,7 +47,11 @@ Done and tested against real mainnet transactions (691 engine tests, 88 sim test
   standard size) are separate from consensus rules. Wallets pick coins, add change, settle the fee and
   sign P2PKH, P2WPKH, Taproot key path (BIP86), P2WSH multisig (BIP67-sorted keys) and Taproot script-path multisig (`OP_CHECKSIGADD`, unspendable internal key). Refusals come with readable reasons: double spend, immature coinbase, missing
   inputs, bad signature, outputs over inputs, dust, low fee, non-final. Served through `ChainSource`, so the
-  block pages and transaction decoder show it unchanged. Not yet: reorgs, RBF, BIP68 relative locks.
+  block pages and transaction decoder show it unchanged. Replace-by-fee (BIP125, opt-in signalling, the fee rules) and relative time locks (BIP68) are enforced. Not yet: reorgs.
+- Experiments (M5, `sim/src/experiments/`): declarative steps (intro, prediction, action on a real chain,
+  observations, explanation) run by one runner for both the Sandbox tab and the tests, so an experiment that
+  stops being true fails CI. Four built: Your first transaction, The stuck transaction (small blocks,
+  replace-by-fee), Break a signature, Money on a timer (CSV).
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
   with real signatures from named test keys, step through. Nine presets, each with
   "try this" tweaks whose outcomes the tests pin down.
@@ -145,7 +149,7 @@ instant free coins. Validated by the same engine as the explorer.
   payment, watch it sit in the mempool, mine it, see the balances change. A
   double spend attempt is rejected with a readable reason.
 
-### M5. Experiments
+### M5. Experiments (built: four experiments, played headless in CI)
 
 A small format for guided experiments, plus the first three:
 

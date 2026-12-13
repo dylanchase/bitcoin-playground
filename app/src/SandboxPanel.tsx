@@ -40,7 +40,7 @@ function parseBtc(text: string): bigint {
 }
 
 type Outcome =
-  | { kind: "sent"; payment: Payment; txid: string }
+  | { kind: "sent"; payment: Payment; txid: string; replaced?: number }
   | { kind: "rejected"; reason: string; what: string }
   | { kind: "error"; message: string };
 
@@ -88,7 +88,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
   }
 
   /** Spend the same coins a second time, to a different place, paying a higher fee. */
-  function doubleSpend() {
+  function doubleSpend(bigger: boolean) {
     if (!last) return;
     setOutcome(null);
     try {
@@ -96,14 +96,15 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
       const attempt = buildPayment(chain, wallet, {
         to: wallet.address,
         amount: 1_000_000n,
-        feeRate: Number(feeRate) * 5 || 10,
+        feeRate: bigger ? Math.max(Number(feeRate) * 10, 20) : Number(feeRate) || 1,
         coins: last.inputs,
         signers: shared ? signers : undefined,
       });
       const verdict = chain.submitTransaction(attempt.tx);
+      if (verdict.ok) setLast(attempt);
       setOutcome(
         verdict.ok
-          ? { kind: "sent", payment: attempt, txid: verdict.txid }
+          ? { kind: "sent", payment: attempt, txid: verdict.txid, replaced: verdict.replaced.length }
           : { kind: "rejected", reason: verdict.reason, what: "Double spend attempt refused" },
       );
     } catch (e) {
@@ -183,7 +184,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
 
       {outcome?.kind === "sent" && (
         <div className="verdict ok">
-          <strong>Sent, and waiting in the mempool.</strong> {outcome.payment.inputs.length} coin{outcome.payment.inputs.length === 1 ? "" : "s"} in,{" "}
+          <strong>{outcome.replaced ? `Replaced the pending payment (${outcome.replaced} removed from the mempool), and waiting.` : "Sent, and waiting in the mempool."}</strong> {outcome.payment.inputs.length} coin{outcome.payment.inputs.length === 1 ? "" : "s"} in,{" "}
           {outcome.payment.tx.outputs.length} output{outcome.payment.tx.outputs.length === 1 ? "" : "s"} out
           {outcome.payment.changeIndex !== null ? " (one of them is your change)" : " (no change: what was left over became fee)"}. Fee:{" "}
           {outcome.payment.fee.toLocaleString("en-US")} sat ({outcome.payment.feeRate.toFixed(1)} sat/vB). It is not confirmed until a block includes it.{" "}
@@ -230,7 +231,10 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         <>
           <h3>Try to cheat</h3>
           <p>{DOUBLE_SPEND_HELP}</p>
-          <button onClick={doubleSpend}>Spend the same coins again, with a bigger fee</button>
+          <div className="row">
+            <button onClick={() => doubleSpend(false)}>Spend the same coins again, same fee</button>
+            <button onClick={() => doubleSpend(true)}>Spend them again to myself, with a much bigger fee</button>
+          </div>
         </>
       )}
     </section>

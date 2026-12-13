@@ -12,7 +12,7 @@ import {
   type Transaction,
 } from "@playground/engine";
 import { MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
-import { buildPayment, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
+import { buildPayment, bumpFee, createTimelockWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
 
 const COIN = 100_000_000n;
 const alice = createWallet("alice");
@@ -201,14 +201,14 @@ describe("sending a payment", () => {
 });
 
 describe("what the node refuses", () => {
-  it("a double spend, with the reason", () => {
+  it("a double spend of a payment that did not ask to be replaceable, with the reason", () => {
     const chain = fundedChain();
-    const first = send(chain);
-    expect(first.verdict.ok).toBe(true);
-    const again = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 20, coins: first.payment.inputs });
+    const first = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2, replaceable: false });
+    expect(chain.submitTransaction(first.tx).ok).toBe(true);
+    const again = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 20, coins: first.inputs });
     const verdict = chain.submitTransaction(again.tx);
     expect(verdict).toMatchObject({ ok: false, code: "double-spend" });
-    if (!verdict.ok) expect(verdict.reason).toMatch(/already spending/);
+    if (!verdict.ok) expect(verdict.reason).toMatch(/did not ask to be replaceable/);
     expect(chain.mempool.size).toBe(1);
   });
 
@@ -369,5 +369,131 @@ describe("validating blocks from elsewhere", () => {
     const chain = fundedChain();
     expect(chain.submitBlock("zz")).toMatchObject({ ok: false });
     expect(chain.submitBlock("00".repeat(80))).toMatchObject({ ok: false });
+  });
+});
+
+describe("replace-by-fee (BIP125)", () => {
+  const setup = () => {
+    const chain = fundedChain();
+    const first = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    chain.submitTransaction(first.tx);
+    return { chain, first };
+  };
+
+  it("lets a higher-fee version replace a pending payment", () => {
+    const { chain, first } = setup();
+    const bumped = bumpFee(chain, alice, first, 20);
+    const verdict = chain.submitTransaction(bumped.tx);
+    expect(verdict).toMatchObject({ ok: true, replaced: [txid(first.tx)] });
+    expect([...chain.mempool.keys()]).toEqual([txid(bumped.tx)]);
+    expect(chain.getTransaction(txid(first.tx))).toBeUndefined();
+    chain.mine(createWallet("carol").script);
+    expect(walletBalance(chain, bob).spendable).toBe(COIN);
+    expect(bumped.fee).toBeGreaterThan(first.fee);
+  });
+
+  it("replaces to a different destination too, which is what makes it a double spend", () => {
+    const { chain, first } = setup();
+    const redirected = buildPayment(chain, alice, { to: createWallet("carol").address, amount: COIN, feeRate: 20, coins: first.inputs });
+    expect(chain.submitTransaction(redirected.tx).ok).toBe(true);
+    chain.mine(createWallet("dave").script);
+    expect(walletBalance(chain, bob).spendable).toBe(0n);
+    expect(walletBalance(chain, createWallet("carol")).spendable).toBe(COIN);
+  });
+
+  it("refuses a replacement that does not pay a higher rate", () => {
+    const { chain, first } = setup();
+    const same = bumpFee(chain, alice, first, 1.5);
+    expect(chain.submitTransaction(same.tx)).toMatchObject({ ok: false, code: "replacement-fee-too-low" });
+    expect(chain.mempool.size).toBe(1);
+  });
+
+  it("refuses a replacement that pays a slightly higher rate but not enough more in total", () => {
+    const { chain, first } = setup();
+    const tiny = bumpFee(chain, alice, first, 2.2);
+    const verdict = chain.submitTransaction(tiny.tx);
+    expect(verdict).toMatchObject({ ok: false, code: "replacement-fee-too-low" });
+    if (!verdict.ok) expect(verdict.reason).toMatch(/at least/);
+  });
+
+  it("throws out the payments that were built on the replaced one", () => {
+    const chain = fundedChain(100); // one spendable coin, so the second payment spends the first one's change
+    const first = buildPayment(chain, alice, { to: bob.address, amount: 10n * COIN, feeRate: 2 });
+    chain.submitTransaction(first.tx);
+    const child = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    expect(chain.submitTransaction(child.tx).ok).toBe(true);
+    expect(chain.mempool.size).toBe(2);
+    const verdict = chain.submitTransaction(bumpFee(chain, alice, first, 30).tx);
+    expect(verdict).toMatchObject({ ok: true });
+    if (verdict.ok) expect(verdict.replaced).toEqual([txid(first.tx), txid(child.tx)]);
+    expect(chain.mempool.size).toBe(1);
+  });
+
+  it("stuck payments wait their turn when blocks are small", () => {
+    const chain = fundedChain();
+    chain.mine(alice.script, 4);
+    const cheap = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 1 });
+    chain.submitTransaction(cheap.tx);
+    for (let n = 0; n < 3; n++) chain.submitTransaction(buildPayment(chain, alice, { to: createWallet("carol").address, amount: COIN, feeRate: 20 }).tx);
+    chain.mine(createWallet("dave").script, 1, { maxWeight: 8_000 + 3 * 700 }); // room for three
+    expect(chain.mempool.has(txid(cheap.tx))).toBe(true);
+    expect(chain.mempool.size).toBe(1);
+    chain.mine(createWallet("dave").script);
+    expect(chain.mempool.size).toBe(0);
+  });
+});
+
+describe("timelock wallets", () => {
+  const dave = createWallet("dave");
+  const timer = createTimelockWallet("alice", { blocks: 5 });
+
+  /** Funds the timer with one coin, mined into a known block. */
+  function locked() {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: timer.address, amount: 10n * COIN, feeRate: 2 });
+    chain.submitTransaction(p.tx);
+    chain.mine(dave.script);
+    return { chain, confirmedAt: chain.height };
+  }
+
+  it("refuses a relative-locked coin until it is old enough, and not one block sooner", () => {
+    const { chain, confirmedAt } = locked();
+    const attempt = () => chain.submitTransaction(buildPayment(chain, timer, { to: bob.address, amount: COIN, feeRate: 2 }).tx);
+    const first = attempt();
+    expect(first).toMatchObject({ ok: false, code: "non-final" });
+    if (!first.ok) expect(first.reason).toContain(`${confirmedAt + 5}`);
+    chain.mine(dave.script, 3); // the next block is confirmedAt + 4
+    expect(attempt()).toMatchObject({ ok: false, code: "non-final" });
+    chain.mine(dave.script, 1); // the next block is confirmedAt + 5
+    expect(attempt().ok).toBe(true);
+  });
+
+  it("does not even start the clock while the funding payment is unconfirmed", () => {
+    const chain = fundedChain();
+    chain.submitTransaction(buildPayment(chain, alice, { to: timer.address, amount: 10n * COIN, feeRate: 2 }).tx);
+    const v = chain.submitTransaction(buildPayment(chain, timer, { to: bob.address, amount: COIN, feeRate: 2 }).tx);
+    expect(v).toMatchObject({ ok: false, code: "non-final" });
+  });
+
+  it("holds a coin until a given block with an absolute lock", () => {
+    const chain = fundedChain();
+    const until = chain.nextHeight + 4;
+    const abs = createTimelockWallet("alice", { untilHeight: until });
+    chain.submitTransaction(buildPayment(chain, alice, { to: abs.address, amount: 10n * COIN, feeRate: 2 }).tx);
+    chain.mine(dave.script);
+    const attempt = () => chain.submitTransaction(buildPayment(chain, abs, { to: bob.address, amount: COIN, feeRate: 2 }).tx);
+    expect(attempt()).toMatchObject({ ok: false, code: "non-final" });
+    chain.mine(dave.script, until - chain.nextHeight); // next block == until: still locked, the lock height itself is too early
+    expect(attempt()).toMatchObject({ ok: false, code: "non-final" });
+    chain.mine(dave.script);
+    expect(attempt().ok).toBe(true);
+  });
+
+  it("is an ordinary payment once the time has come, and the funds arrive", () => {
+    const { chain } = locked();
+    chain.mine(dave.script, 4);
+    chain.submitTransaction(buildPayment(chain, timer, { to: bob.address, amount: COIN, feeRate: 2 }).tx);
+    chain.mine(dave.script);
+    expect(walletBalance(chain, bob).spendable).toBe(COIN);
   });
 });

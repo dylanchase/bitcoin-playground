@@ -92,11 +92,12 @@ export type RejectCode =
   | "non-standard"
   | "dust"
   | "fee-too-low"
+  | "replacement-fee-too-low"
   | "too-big"
   | "bad-block";
 
 export type Verdict =
-  | { ok: true; txid: string; fee: bigint; feeRate: number }
+  | { ok: true; txid: string; fee: bigint; feeRate: number; /** Ids of pending transactions this one replaced. */ replaced: string[] }
   | { ok: false; code: RejectCode; reason: string };
 
 export type BlockVerdict = { ok: true; block: SandboxBlock } | { ok: false; reason: string };
@@ -197,13 +198,18 @@ export class SandboxChain {
   }
 
   /** A coin that can be spent right now: confirmed, or created by a transaction waiting in the mempool. */
-  getCoin(txid: string, vout: number): Utxo | undefined {
+  getCoin(txid: string, vout: number, ignore?: Set<string>): Utxo | undefined {
     const confirmed = this.utxos.get(key(txid, vout));
-    if (confirmed) return confirmed;
+    if (confirmed) {
+      // Confirmed, but a pending transaction may be spending it. That only matters if the pending one stays.
+      const spender = ignore ? this.mempoolSpender(txid, vout) : undefined;
+      return spender && !ignore!.has(spender.txid) ? undefined : confirmed;
+    }
     const entry = this.mempool.get(txid);
     const out = entry?.tx.outputs[vout];
-    if (!entry || !out || isUnspendable(out.scriptPubKey)) return undefined;
-    if (this.mempoolSpender(txid, vout)) return undefined;
+    if (!entry || !out || isUnspendable(out.scriptPubKey) || ignore?.has(txid)) return undefined;
+    const spender = this.mempoolSpender(txid, vout);
+    if (spender && !(ignore && ignore.has(spender.txid))) return undefined;
     return { txid, vout, value: out.value, scriptPubKey: out.scriptPubKey, height: this.nextHeight, coinbase: false, confirmed: false };
   }
 
@@ -247,7 +253,13 @@ export class SandboxChain {
 
   /** Median of the last 11 block times: a block's time must be later than this, and time locks are measured against it. */
   medianTimePast(): number {
-    const times = this.blocks.slice(-MEDIAN_TIME_SPAN).map((b) => b.block.header.time).sort((a, b) => a - b);
+    return this.medianTimeAt(this.height);
+  }
+
+  /** The median time as of the block at this height. */
+  medianTimeAt(height: number): number {
+    if (height < 0) return 0;
+    const times = this.blocks.slice(Math.max(0, height - MEDIAN_TIME_SPAN + 1), height + 1).map((b) => b.block.header.time).sort((a, b) => a - b);
     return times[Math.floor(times.length / 2)] ?? 0;
   }
 
@@ -269,22 +281,27 @@ export class SandboxChain {
       return { ok: false, code: "already-known", reason: "This transaction is already known to the network." };
     }
 
-    // Conflicts: a coin can be spent only once. First to arrive wins (replacement is the BIP125 experiment).
-    for (const [n, input] of tx.inputs.entries()) {
+    // Conflicts: a coin can be spent only once. A transaction may replace the pending ones that spend its coins,
+    // but only if they agreed to be replaced (BIP125) and the new one pays enough to be worth a miner's while.
+    const conflicts = new Map<string, MempoolEntry>();
+    for (const input of tx.inputs) {
       const other = this.mempoolSpender(input.prevTxid, input.vout);
-      if (other) {
+      if (other) conflicts.set(other.txid, other);
+    }
+    const evict = new Set<string>();
+    for (const c of conflicts.keys()) this.collectWithDescendants(c, evict);
+    for (const c of conflicts.values()) {
+      if (!c.tx.inputs.some((i) => i.sequence < 0xfffffffe)) {
+        const n = tx.inputs.findIndex((i) => c.tx.inputs.some((j) => j.prevTxid === i.prevTxid && j.vout === i.vout));
         return {
           ok: false,
           code: "double-spend",
-          reason: `Input ${n} spends ${short(input.prevTxid)}:${input.vout}, which pending transaction ${short(other.txid)} is already spending. A coin can be spent only once, and the first transaction to arrive wins.`,
+          reason: `Input ${n} spends ${short(tx.inputs[n]!.prevTxid)}:${tx.inputs[n]!.vout}, which pending transaction ${short(c.txid)} is already spending. A coin can be spent only once, and that transaction did not ask to be replaceable, so the first one to arrive wins.`,
         };
       }
     }
 
-    const coins = (k: string): Utxo | undefined => {
-      const [txid, vout] = [k.slice(0, 64), Number(k.slice(65))];
-      return this.getCoin(txid, vout);
-    };
+    const coins = (k: string): Utxo | undefined => this.getCoin(k.slice(0, 64), Number(k.slice(65)), evict);
     const checked = this.validate(tx, coins, this.nextHeight, this.medianTimePast());
     if (!checked.ok) return checked;
     const { fee } = checked;
@@ -307,11 +324,37 @@ export class SandboxChain {
       return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). Nodes require at least ${MIN_RELAY_FEE_RATE} sat/vB, or ${sats(BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize)))} for this one.` };
     }
 
+    // Replacement rules (BIP125). Without these, anyone could cheaply flood the network by replacing and replacing.
+    if (evict.size > 0) {
+      if (evict.size > 100) {
+        return { ok: false, code: "replacement-fee-too-low", reason: `This would replace ${evict.size} pending transactions; nodes allow at most 100.` };
+      }
+      const oldFees = [...evict].reduce((n, e) => n + this.mempool.get(e)!.fee, 0n);
+      const oldRate = Math.max(...[...conflicts.values()].map((c) => c.feeRate));
+      if (feeRate <= oldRate) {
+        return { ok: false, code: "replacement-fee-too-low", reason: `The replacement pays ${feeRate.toFixed(2)} sat/vB, but what it replaces pays ${oldRate.toFixed(2)}. A replacement must pay a higher rate, or miners would have no reason to prefer it.` };
+      }
+      const needed = oldFees + BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize));
+      if (fee < needed) {
+        return { ok: false, code: "replacement-fee-too-low", reason: `The replacement pays ${sats(fee)} in total. It must pay at least ${sats(needed)}: everything the old one(s) paid (${sats(oldFees)}), plus ${MIN_RELAY_FEE_RATE} sat/vB for its own size, so that replacing costs something and cannot be used to spam the network.` };
+      }
+      for (const e of evict) {
+        this.mempool.delete(e);
+        this.txs.delete(e);
+      }
+    }
+
     const parents = [...new Set(tx.inputs.map((i) => i.prevTxid).filter((p) => this.mempool.has(p)))];
     this.mempool.set(id, { tx, txid: id, fee, vsize: size.vsize, weight: size.weight, feeRate, time: this.now(), parents });
     this.txs.set(id, { tx, height: null });
     this.changed();
-    return { ok: true, txid: id, fee, feeRate };
+    return { ok: true, txid: id, fee, feeRate, replaced: [...evict] };
+  }
+
+  private collectWithDescendants(id: string, into: Set<string>) {
+    if (into.has(id)) return;
+    into.add(id);
+    for (const e of this.mempool.values()) if (e.tx.inputs.some((i) => i.prevTxid === id)) this.collectWithDescendants(e.txid, into);
   }
 
   /**
@@ -354,6 +397,17 @@ export class SandboxChain {
         const left = this.coinbaseMaturity - (height - coin.height);
         return fail("immature-coinbase", `Input ${n} spends newly mined coins. Mining rewards cannot be spent until ${this.coinbaseMaturity} blocks have been built on top of them; this one needs ${left} more.`);
       }
+      // Relative time locks (BIP68): an input can say its coin must be a certain age before it may be spent.
+      if (tx.version >= 2 && (input.sequence & 0x80000000) === 0) {
+        const value = input.sequence & 0xffff;
+        if (input.sequence & 0x00400000) {
+          const earliest = this.medianTimeAt(coin.height - 1) + value * 512;
+          if (medianTime < earliest) return fail("non-final", `Input ${n} has a relative time lock of ${value * 512} seconds, counted from the block before its coin was confirmed. That time has not passed yet.`);
+        } else if (height < coin.height + value) {
+          const state = coin.confirmed || coin.height < height ? `confirmed in block ${coin.height}, so the earliest block that can spend it is ${coin.height + value}` : "not confirmed yet, and the clock only starts when it is";
+          return fail("non-final", `Input ${n} must wait ${value} block${value === 1 ? "" : "s"} after its coin is mined (BIP68). The coin is ${state}; the next block is ${height}.`);
+        }
+      }
       prevouts.push({ scriptPubKey: coin.scriptPubKey, value: coin.value });
       totalIn += coin.value;
     }
@@ -383,12 +437,13 @@ export class SandboxChain {
 
   /**
    * Builds a block from the best mempool transactions and mines it, `count` times. The miner's reward
-   * (subsidy plus fees) is paid to `payTo`, a locking script. Returns the blocks added.
+   * (subsidy plus fees) is paid to `payTo`, a locking script. `maxWeight` makes smaller blocks than the real limit, which is how
+   * to show a transaction waiting its turn. Returns the blocks added.
    */
-  mine(payTo: Uint8Array, count = 1): SandboxBlock[] {
+  mine(payTo: Uint8Array, count = 1, options: { maxWeight?: number } = {}): SandboxBlock[] {
     const added: SandboxBlock[] = [];
     for (let n = 0; n < count; n++) {
-      const verdict = this.connect(this.assemble(payTo, this.selectTransactions()));
+      const verdict = this.connect(this.assemble(payTo, this.selectTransactions(options.maxWeight)));
       if (!verdict.ok) throw new Error(`our own block was rejected: ${verdict.reason}`);
       added.push(verdict.block);
     }
@@ -399,8 +454,8 @@ export class SandboxChain {
    * Picks transactions for the next block, highest fee rate first. A transaction that spends another
    * unconfirmed one must come after it, so those wait until their parent is in.
    */
-  selectTransactions(): Transaction[] {
-    const budget = MAX_BLOCK_WEIGHT - COINBASE_RESERVED_WEIGHT;
+  selectTransactions(maxWeight: number = MAX_BLOCK_WEIGHT): Transaction[] {
+    const budget = Math.min(maxWeight, MAX_BLOCK_WEIGHT) - COINBASE_RESERVED_WEIGHT;
     const ranked = [...this.mempool.values()].sort((a, b) => b.feeRate - a.feeRate || a.time - b.time);
     const chosen: MempoolEntry[] = [];
     const chosenIds = new Set<string>();

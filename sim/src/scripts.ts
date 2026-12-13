@@ -5,7 +5,7 @@
  * in the old SegWit way (P2WSH) and the Taproot way.
  */
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { bytesToHex, concatBytes, sha256, tapLeafHash, taprootOutputKey, TAPSCRIPT_LEAF_VERSION } from "@playground/engine";
+import { bytesToHex, concatBytes, encodeScriptNum, sha256, tapLeafHash, taprootOutputKey, TAPSCRIPT_LEAF_VERSION } from "@playground/engine";
 
 const OP_CHECKSIG = 0xac;
 const OP_CHECKMULTISIG = 0xae;
@@ -71,4 +71,28 @@ export function taprootSingleLeaf(internalKey: Uint8Array, leafScript: Uint8Arra
   if (!tweaked) throw new Error("could not tweak the internal key");
   const controlBlock = concatBytes(Uint8Array.of(TAPSCRIPT_LEAF_VERSION | tweaked.parity), internalKey);
   return { outputKey: tweaked.key, script: p2trScript(tweaked.key), leafScript, controlBlock };
+}
+
+const OP_CLTV = 0xb1;
+const OP_CSV = 0xb2;
+const OP_DROP = 0x75;
+
+/** A number as a script pushes it: OP_0 to OP_16 for small ones, otherwise the bytes. */
+function numberPush(n: number): Uint8Array {
+  if (n === 0) return Uint8Array.of(0x00);
+  if (n >= 1 && n <= 16) return smallInt(n);
+  return push(encodeScriptNum(n));
+}
+
+/**
+ * "After this much time, one key may spend": `<n> OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`.
+ * The coin must be `blocks` blocks old (BIP112, counted from the block that confirmed it).
+ */
+export function relativeTimelockScript(blocks: number, publicKey: Uint8Array): Uint8Array {
+  return concatBytes(numberPush(blocks), Uint8Array.of(OP_CSV, OP_DROP), push(publicKey), Uint8Array.of(OP_CHECKSIG));
+}
+
+/** "Not before block N, one key may spend": `<n> OP_CHECKLOCKTIMEVERIFY OP_DROP <key> OP_CHECKSIG` (BIP65). */
+export function absoluteTimelockScript(height: number, publicKey: Uint8Array): Uint8Array {
+  return concatBytes(numberPush(height), Uint8Array.of(OP_CLTV, OP_DROP), push(publicKey), Uint8Array.of(OP_CHECKSIG));
 }

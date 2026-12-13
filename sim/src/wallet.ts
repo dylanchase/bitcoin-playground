@@ -19,7 +19,7 @@ import {
   type TxOutput,
 } from "@playground/engine";
 import { MIN_RELAY_FEE_RATE, dustLimit, type SandboxChain, type Utxo } from "./chain";
-import { multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, sortKeys, tapMultisigScript, taprootSingleLeaf } from "./scripts";
+import { absoluteTimelockScript, multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, relativeTimelockScript, sortKeys, tapMultisigScript, taprootSingleLeaf } from "./scripts";
 import {
   p2pkhScript,
   p2wpkhScript,
@@ -38,8 +38,9 @@ import { testKey, type TestKey, type TestKeyName } from "./testKeys";
  *  - p2tr: one key, Taproot (a Schnorr signature)
  *  - p2wsh-multisig: m of n keys must sign, SegWit style: the whole script is revealed when spent
  *  - p2tr-multisig: m of n keys, Taproot style: no key path, spent through a script revealed only when used
+ *  - p2wsh-timelock: one key, but only after a delay: a number of blocks after the coin is mined, or not before a given block
  */
-export type WalletKind = "p2wpkh" | "p2pkh" | "p2tr" | "p2wsh-multisig" | "p2tr-multisig";
+export type WalletKind = "p2wpkh" | "p2pkh" | "p2tr" | "p2wsh-multisig" | "p2tr-multisig" | "p2wsh-timelock";
 
 export interface Wallet {
   /** Unique, and what the interface shows. */
@@ -59,6 +60,8 @@ export interface Wallet {
   address: string;
   /** P2WSH multisig: the script that is revealed, and hashed in the address. */
   witnessScript?: Uint8Array;
+  /** Timelock wallets: how long the coins are locked. `blocks`: after they are this old. `untilHeight`: not before this block. */
+  timelock?: { blocks: number } | { untilHeight: number };
   /** Taproot wallets: what is needed to spend through the key path or the script path. */
   taproot?: { internalKey: Uint8Array; leafScript?: Uint8Array; controlBlock?: Uint8Array; merkleRoot?: Uint8Array };
 }
@@ -76,6 +79,29 @@ export function createWallet(name: TestKeyName, kind: "p2wpkh" | "p2pkh" | "p2tr
   const script = kind === "p2wpkh" ? p2wpkhScript(key.publicKeyHash) : p2pkhScript(key.publicKeyHash);
   const description = kind === "p2wpkh" ? `${name}'s key only.` : `${name}'s key only, in the original pre-SegWit style.`;
   return { ...base, kind, description, script, address: scriptToAddress(script, "regtest")! };
+}
+
+/**
+ * A wallet whose coins cannot move until a delay has passed, then one key can spend them.
+ * `blocks` is relative: that many blocks after each coin was mined. `untilHeight` is absolute: not before that block.
+ */
+export function createTimelockWallet(name: TestKeyName, lock: { blocks: number } | { untilHeight: number }): Wallet {
+  const key = testKey(name);
+  const relative = "blocks" in lock;
+  const witnessScript = relative ? relativeTimelockScript(lock.blocks, key.publicKey) : absoluteTimelockScript(lock.untilHeight, key.publicKey);
+  const script = p2wshScript(witnessScript);
+  return {
+    name: relative ? `${name}'s timer (${lock.blocks} blocks)` : `${name}'s timer (until block ${lock.untilHeight})`,
+    kind: "p2wsh-timelock",
+    description: relative ? `${name}'s key, but only once a coin is ${lock.blocks} blocks old.` : `${name}'s key, but not before block ${lock.untilHeight}.`,
+    keys: [key],
+    key,
+    required: 1,
+    script,
+    address: scriptToAddress(script, "regtest")!,
+    witnessScript,
+    timelock: lock,
+  };
 }
 
 /**
@@ -167,6 +193,8 @@ export interface PaymentRequest {
    * Give fewer than `required` to see what an under-signed transaction looks like to a node.
    */
   signers?: string[];
+  /** Whether the payment announces that it may be replaced by a higher-fee version (BIP125). Default true. */
+  replaceable?: boolean;
 }
 
 export interface Payment {
@@ -219,7 +247,7 @@ export function buildPayment(chain: SandboxChain, wallet: Wallet, request: Payme
     const outputs: TxOutput[] = [{ value: amount, scriptPubKey: toScript }];
     const keepChange = change >= dustLimit(changeScript);
     if (keepChange) outputs.push({ value: change, scriptPubKey: changeScript });
-    const tx = sign(wallet, chosen, outputs, request.signers);
+    const tx = sign(wallet, chosen, outputs, request.signers, request.replaceable ?? true);
     const size = transactionSize(tx);
     const needed = BigInt(Math.ceil(feeRate * size.vsize));
     // If the fee we guessed is enough, and not wastefully more than needed (when there is no change to take the slack), we are done.
@@ -232,9 +260,12 @@ export function buildPayment(chain: SandboxChain, wallet: Wallet, request: Payme
   throw new WalletError("Could not settle on a fee for this payment.");
 }
 
-function sign(wallet: Wallet, coins: Utxo[], outputs: TxOutput[], signerNames?: string[]): Transaction {
-  const inputs: TxInput[] = coins.map((c) => ({ prevTxid: c.txid, vout: c.vout, scriptSig: new Uint8Array(), sequence: RBF_SEQUENCE, witness: [] }));
-  const tx: Transaction = { version: 2, inputs, outputs, lockTime: 0 };
+function sign(wallet: Wallet, coins: Utxo[], outputs: TxOutput[], signerNames?: string[], replaceable = true): Transaction {
+  // The sequence number does several jobs. Below 0xfffffffe it signals "replaceable"; for a relative timelock it carries the wait.
+  const lock = wallet.timelock;
+  const sequence = lock && "blocks" in lock ? lock.blocks : lock ? 0xfffffffe : replaceable ? RBF_SEQUENCE : 0xffffffff;
+  const inputs: TxInput[] = coins.map((c) => ({ prevTxid: c.txid, vout: c.vout, scriptSig: new Uint8Array(), sequence, witness: [] }));
+  const tx: Transaction = { version: 2, inputs, outputs, lockTime: lock && "untilHeight" in lock ? lock.untilHeight : 0 };
   const prevouts: PrevOutput[] = coins.map((c) => ({ scriptPubKey: c.scriptPubKey, value: c.value }));
   // The keyholders who sign, in the order their keys appear in the script. Extra signatures would make a multisig fail, so stop at `required`.
   const names = signerNames ?? wallet.keys.slice(0, wallet.required).map((k) => k.name);
@@ -261,6 +292,11 @@ function sign(wallet: Wallet, coins: Utxo[], outputs: TxOutput[], signerNames?: 
         // CHECKMULTISIG has an old bug that pops one extra item, so the witness starts with a throwaway empty one.
         const sigs = signers.map((k) => signWitnessScriptInput(tx, i, wallet.witnessScript!, coin.value, k.secretKey));
         input.witness = [new Uint8Array(), ...sigs, wallet.witnessScript!];
+        break;
+      }
+      case "p2wsh-timelock": {
+        const sig = signWitnessScriptInput(tx, i, wallet.witnessScript!, coin.value, wallet.key.secretKey);
+        input.witness = [sig, wallet.witnessScript!];
         break;
       }
       case "p2tr-multisig": {
@@ -292,3 +328,12 @@ function describeEmpty(chain: SandboxChain, wallet: Wallet): string {
 }
 
 export { MIN_RELAY_FEE_RATE };
+
+/**
+ * Builds a replacement for a payment that is waiting in the mempool: the same coins and the same destination, but paying
+ * a higher fee, taken out of the change. This is how a stuck transaction is "bumped" (replace-by-fee, BIP125).
+ */
+export function bumpFee(chain: SandboxChain, wallet: Wallet, original: Payment, feeRate: number): Payment {
+  const pay = original.tx.outputs[0]!;
+  return buildPayment(chain, wallet, { to: pay.scriptPubKey, amount: pay.value, feeRate, coins: original.inputs });
+}

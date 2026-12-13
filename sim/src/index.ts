@@ -19,7 +19,7 @@ export {
   signWitnessScriptInput,
   taprootTweakedSecret,
 } from "./sign";
-export { multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, tapMultisigScript, taprootSingleLeaf } from "./scripts";
+export { multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, relativeTimelockScript, absoluteTimelockScript, tapMultisigScript, taprootSingleLeaf } from "./scripts";
 export { isTestKeyName, TEST_KEY_NAMES, testKey } from "./testKeys";
 export type { TestKey, TestKeyName } from "./testKeys";
 export { runLab } from "./lab";
@@ -28,5 +28,7 @@ export { PRESETS } from "./labPresets";
 export type { Expectation, LabPreset, LabTweak } from "./labPresets";
 export { COINBASE_MATURITY, dustLimit, MAX_BLOCK_WEIGHT, MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
 export type { BlockVerdict, ChainOptions, MempoolEntry, RejectCode, SandboxBlock, Utxo, Verdict } from "./chain";
-export { buildPayment, createMultisigWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
+export { buildPayment, bumpFee, createMultisigWallet, createTimelockWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
 export type { Balance, Payment, PaymentRequest, Wallet, WalletKind } from "./wallet";
+export { EXPERIMENTS, ExperimentRun, playThrough } from "./experiments";
+export type { Ctx, Experiment, HistoryEntry, Observation, Prediction, Step } from "./experiments";
