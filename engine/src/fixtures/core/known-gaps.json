@@ -1,0 +1,18 @@
+{
+  "script#1076": "Pre-BIP66 lax DER: Core without DERSIG accepts over-padded signature encodings. Today's consensus requires strict DER, which is what this engine implements.",
+  "script#1078": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1080": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1084": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1086": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1088": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1101": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1103": "Pre-BIP66 lax DER (see script#1076).",
+  "script#1113": "Pre-BIP66 lax DER (see script#1076).",
+  "tx_valid#9": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#13": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#16": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#18": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#20": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#33": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements.",
+  "tx_valid#121": "Pre-BIP66 lax DER: Core ran it without DERSIG and accepts the loose signature encoding. Today's consensus requires strict DER, which is what this engine implements."
+}

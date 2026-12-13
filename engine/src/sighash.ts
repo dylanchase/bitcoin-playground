@@ -18,6 +18,30 @@ export const SIGHASH_ANYONECANPAY = 0x80;
  *
  * Returns 32 bytes in internal byte order, ready to hand to ECDSA verify.
  */
+/**
+ * Copies a script without any OP_CODESEPARATOR (0xab) instructions. The legacy signature
+ * hash always does this to the script it signs, so a separator can never end up inside the
+ * signed data. Walks instruction by instruction so that a 0xab byte inside pushed data is kept.
+ */
+function removeCodeSeparators(script: Uint8Array): Uint8Array {
+  const kept: number[] = [];
+  let i = 0;
+  while (i < script.length) {
+    const code = script[i]!;
+    let length = 1; // the opcode byte itself
+    if (code >= 0x01 && code <= 0x4b) length += code;
+    else if (code === 0x4c) length += 1 + (script[i + 1] ?? 0);
+    else if (code === 0x4d) length += 2 + ((script[i + 1] ?? 0) | ((script[i + 2] ?? 0) << 8));
+    else if (code === 0x4e) {
+      length += 4 + ((script[i + 1] ?? 0) + (script[i + 2] ?? 0) * 2 ** 8 + (script[i + 3] ?? 0) * 2 ** 16 + (script[i + 4] ?? 0) * 2 ** 24);
+    }
+    const end = Math.min(i + length, script.length); // a truncated push keeps what is there
+    if (code !== 0xab) for (let j = i; j < end; j++) kept.push(script[j]!);
+    i = end;
+  }
+  return Uint8Array.from(kept);
+}
+
 export function legacySignatureHash(
   tx: Transaction,
   inputIndex: number,
@@ -40,7 +64,7 @@ export function legacySignatureHash(
 
   const inputs: TxInput[] = sourceInputs.map(([i, input]) => ({
     ...input,
-    scriptSig: i === inputIndex ? scriptCode : new Uint8Array(),
+    scriptSig: i === inputIndex ? removeCodeSeparators(scriptCode) : new Uint8Array(),
     sequence: i !== inputIndex && noSequenceForOthers ? 0 : input.sequence,
     witness: [],
   }));

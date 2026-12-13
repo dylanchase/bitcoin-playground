@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (417 engine tests, 37 sim tests):
+Done and tested against real mainnet transactions (421 engine tests, 37 sim tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -94,6 +94,8 @@ latest blocks, a block page, a merkle tree diagram.
   that its merkle root matches its transactions and its hash meets its target.
 
 ### T1. Hardening against Bitcoin Core's vectors
+
+*Status: built (BIP143 and BIP341 examples excepted). Results and known gaps are in `docs/CORE_VECTORS.md`. It found and fixed five real engine gaps.*
 
 *Moved up: running Core's own sighash and script vectors is one of the best ways to learn exactly what signatures commit to.*
 

@@ -17,6 +17,7 @@ import {
 } from "./script";
 import type { Transaction } from "./transaction";
 
+const MAX_SCRIPT_SIZE = 10_000;
 const MAX_ELEMENT_SIZE = 520;
 const MAX_STACK_SIZE = 1000;
 const MAX_OPS = 201;
@@ -75,13 +76,29 @@ function timelockChecks(tx: Transaction, inputIndex: number) {
   };
 }
 
+/**
+ * Early Bitcoin accepted a third public key format, "hybrid": 65 bytes like an uncompressed
+ * key, but starting 06 or 07 (not 04), where the prefix also says whether y is even (06) or
+ * odd (07). It is still consensus-valid, so we accept it by turning it into the 04 form,
+ * after checking the parity claim is true.
+ */
+function normalizeHybridKey(publicKey: Uint8Array): Uint8Array | null {
+  if (publicKey.length !== 65 || (publicKey[0] !== 0x06 && publicKey[0] !== 0x07)) return publicKey;
+  if ((publicKey[64]! & 1) !== (publicKey[0]! & 1)) return null;
+  const uncompressed = publicKey.slice();
+  uncompressed[0] = 0x04;
+  return uncompressed;
+}
+
 function verifyEcdsa(signature: Uint8Array, hashFor: (hashType: number) => Uint8Array, publicKey: Uint8Array): boolean {
   // The last byte of a Bitcoin signature is the hash type, not part of the DER encoding.
   if (signature.length === 0) return false;
   const hashType = signature[signature.length - 1]!;
   const der = signature.slice(0, -1);
+  const key = normalizeHybridKey(publicKey);
+  if (!key) return false;
   try {
-    return secp256k1.verify(der, hashFor(hashType), publicKey, { prehash: false, lowS: false, format: "der" });
+    return secp256k1.verify(der, hashFor(hashType), key, { prehash: false, lowS: false, format: "der" });
   } catch {
     return false; // malformed signature or public key
   }
@@ -132,8 +149,8 @@ const DISABLED = new Set<number>([
  * Runs one script against `stack`, mutating it. Throws ScriptError if the script
  * fails. Pass `steps` to record a trace.
  *
- * This is the consensus rules for legacy scripts, minus a few not-yet-built
- * opcodes, which fail loudly with "not implemented" rather than guessing.
+ * These are the consensus rules for legacy and SegWit v0 scripts. Optional
+ * "policy" checks (minimal pushes, strict encodings and so on) are not applied.
  */
 export function executeScript(
   script: Uint8Array,
@@ -141,6 +158,7 @@ export function executeScript(
   checker: SignatureChecker,
   steps?: ScriptStep[],
 ): void {
+  if (script.length > MAX_SCRIPT_SIZE) throw new ScriptError("script is larger than 10,000 bytes");
   const ops = parseScript(script);
   const altStack: Stack = [];
   const branches: boolean[] = []; // one entry per open IF: is that branch running?
@@ -291,6 +309,12 @@ export function executeScript(
       }
       case OP.OP_2DROP: need(2); pop(); pop(); return;
       case OP.OP_2DUP: need(2); push(top(2)); push(top(2)); return;
+      // 2OVER: x1 x2 x3 x4 -> x1 x2 x3 x4 x1 x2
+      case OP.OP_2OVER: need(4); push(top(4)); push(top(4)); return;
+      // 2ROT: x1 x2 x3 x4 x5 x6 -> x3 x4 x5 x6 x1 x2
+      case OP.OP_2ROT: { need(6); stack.push(...stack.splice(-6, 2)); return; }
+      // 2SWAP: x1 x2 x3 x4 -> x3 x4 x1 x2
+      case OP.OP_2SWAP: { need(4); stack.push(...stack.splice(-4, 2)); return; }
       case OP.OP_3DUP: need(3); push(top(3)); push(top(3)); push(top(3)); return;
       case OP.OP_IFDUP: if (castToBool(top(1))) push(top(1)); return;
       case OP.OP_DEPTH: return push(encodeScriptNum(stack.length));
@@ -461,7 +485,16 @@ export interface PrevOutput {
  * Supports P2PK, P2PKH, bare multisig, P2SH, P2WPKH and P2WSH. Taproot (witness
  * v1) reports "not supported yet".
  */
-export function verifySpend(tx: Transaction, inputIndex: number, prevOut: PrevOutput): SpendTrace {
+export function verifySpend(
+  tx: Transaction,
+  inputIndex: number,
+  prevOut: PrevOutput,
+  options: { trace?: boolean } = {},
+): SpendTrace {
+  // Recording a step trace copies the whole stack at every instruction. That is what the
+  // viewers want, but a script built to use the maximum limits would need gigabytes of it,
+  // so validation that does not display anything can turn it off with { trace: false }.
+  const recordSteps = options.trace !== false;
   const trace: SpendTrace = { valid: false, phases: [], finalStack: [], notes: [] };
   const input = tx.inputs[inputIndex];
   if (!input) {
@@ -473,7 +506,7 @@ export function verifySpend(tx: Transaction, inputIndex: number, prevOut: PrevOu
   const run = (name: string, script: Uint8Array, onStack: Stack, checker: SignatureChecker) => {
     const steps: ScriptStep[] = [];
     trace.phases.push({ name, script, steps });
-    executeScript(script, onStack, checker, steps);
+    executeScript(script, onStack, checker, recordSteps ? steps : undefined);
   };
   const requireTrue = (what: string) => {
     const top = stack[stack.length - 1];
