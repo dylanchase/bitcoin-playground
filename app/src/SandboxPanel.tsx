@@ -135,6 +135,11 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
       <div className="row">
         <strong>Block {chain.height.toLocaleString("en-US")}</strong>
         <span className="small">{chain.mempool.size} waiting in the mempool</span>
+        {chain.reorgs.length > 0 && (
+          <span className="small bad-text">
+            Reorganized {chain.reorgs.length} time{chain.reorgs.length === 1 ? "" : "s"}; {chain.staleBlocks().length} stale block{chain.staleBlocks().length === 1 ? "" : "s"} set aside
+          </span>
+        )}
         <button onClick={onReset}>Start over</button>
       </div>
 

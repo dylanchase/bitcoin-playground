@@ -75,6 +75,22 @@ export interface SandboxBlock {
   fees: bigint;
   /** Total of the coinbase outputs. */
   coinbaseValue: bigint;
+  /** What it took from the coin set and what it added, so a reorganization can take it back out. Only for blocks on the main chain. */
+  undo?: { spent: Utxo[]; created: string[] };
+}
+
+/** What happened when the chain switched to a different, longer branch. */
+export interface ReorgEvent {
+  /** The last block both branches share. */
+  forkHeight: number;
+  /** Blocks that were on the chain and no longer are: "stale" blocks, newest last. */
+  disconnected: SandboxBlock[];
+  /** The blocks that replaced them. */
+  connected: SandboxBlock[];
+  /** Payments from the old blocks that are valid on the new chain and went back to the mempool. */
+  returned: string[];
+  /** Payments from the old blocks that are gone: the new chain spends the same coins another way, or never had what they needed. */
+  dropped: string[];
 }
 
 export type RejectCode =
@@ -100,13 +116,23 @@ export type Verdict =
   | { ok: true; txid: string; fee: bigint; feeRate: number; /** Ids of pending transactions this one replaced. */ replaced: string[] }
   | { ok: false; code: RejectCode; reason: string };
 
-export type BlockVerdict = { ok: true; block: SandboxBlock } | { ok: false; reason: string };
+export type BlockVerdict =
+  | {
+      ok: true;
+      block: SandboxBlock;
+      /** `extended`: added to the tip. `side`: valid, but on a branch no longer than the best chain, so kept aside. `reorg`: the branch became the best chain. */
+      status: "extended" | "side" | "reorg";
+      reorg?: ReorgEvent;
+    }
+  | { ok: false; reason: string };
 
 export interface ChainOptions {
   /** Clock in unix seconds. Pass a fixed one for reproducible blocks. */
   now?: () => number;
   /** Blocks before a coinbase can be spent. 100 on every real network. */
   coinbaseMaturity?: number;
+  /** Start from this first block instead of making a new one. Chains that share it can exchange blocks. */
+  genesis?: Block;
 }
 
 // ----------------------------------------------------------------------------- constants
@@ -151,6 +177,8 @@ export class SandboxChain {
   private readonly now: () => number;
   readonly coinbaseMaturity: number;
   readonly bits = REGTEST_BITS;
+  /** Every time the chain switched branches. */
+  readonly reorgs: ReorgEvent[] = [];
 
   constructor(options: ChainOptions = {}) {
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
@@ -158,8 +186,8 @@ export class SandboxChain {
     // The first block pays its 50 coins to an unspendable output, as the real genesis block does.
     const message = new TextEncoder().encode("Bitcoin Playground sandbox");
     const burn = concatBytes(Uint8Array.of(0x6a, message.length), message);
-    const built = this.assemble(burn, []);
-    const verdict = this.connect(built);
+    const built = options.genesis ?? this.assemble(burn, []);
+    const verdict = this.connectBlock(built);
     if (!verdict.ok) throw new Error(`the genesis block was rejected: ${verdict.reason}`);
   }
 
@@ -443,10 +471,11 @@ export class SandboxChain {
   mine(payTo: Uint8Array, count = 1, options: { maxWeight?: number } = {}): SandboxBlock[] {
     const added: SandboxBlock[] = [];
     for (let n = 0; n < count; n++) {
-      const verdict = this.connect(this.assemble(payTo, this.selectTransactions(options.maxWeight)));
+      const verdict = this.connectBlock(this.assemble(payTo, this.selectTransactions(options.maxWeight)));
       if (!verdict.ok) throw new Error(`our own block was rejected: ${verdict.reason}`);
       added.push(verdict.block);
     }
+    this.changed();
     return added;
   }
 
@@ -538,12 +567,16 @@ export class SandboxChain {
 
   // ------------------------------------------------------------------------- blocks
 
-  /** Validates a block someone else built and, if it is good, adds it to the chain. */
+  /**
+   * Validates a block someone else built, the way a node does on receiving one.
+   *
+   *  - If it builds on our tip it is added to the chain.
+   *  - If it builds on an older block it starts (or extends) a side branch, which is kept but not used.
+   *  - If a side branch becomes longer than the chain, the node switches to it: a reorganization. The blocks it
+   *    replaces are taken off, their payments go back to the mempool where they are still valid, and the new
+   *    blocks are validated one by one. If any is invalid the node goes back to the chain it had.
+   */
   submitBlock(input: Block | Uint8Array | string): BlockVerdict {
-    return this.connect(input);
-  }
-
-  private connect(input: Block | Uint8Array | string): BlockVerdict {
     const reject = (reason: string): BlockVerdict => ({ ok: false, reason });
     let block: Block;
     try {
@@ -551,10 +584,143 @@ export class SandboxChain {
     } catch (e) {
       return reject(`That is not a block: ${e instanceof Error ? e.message : e}`);
     }
+    const hash = blockHash(block.header);
+    const known = this.byHash.get(hash);
+    if (known) {
+      return reject(
+        this.blocks[known.height]?.hash === hash
+          ? "This block is already part of the chain."
+          : "This block is already known: it is on a side branch that is not the best chain.",
+      );
+    }
+    const prev = block.header.prevBlockHash;
+    if (prev === this.tip.hash) {
+      const result = this.connectBlock(block);
+      if (!result.ok) return result;
+      this.changed();
+      return { ok: true, block: result.block, status: "extended" };
+    }
+    const parent = this.byHash.get(prev);
+    if (!parent) return reject(`The block builds on ${short(prev)}, which this chain has never seen, so there is nowhere to put it (an "orphan").`);
+
+    // A branch off an older block. Check what can be checked without replaying it, and keep it.
+    const height = parent.height + 1;
+    if (block.header.bits !== this.bits) return reject("The block's difficulty is not the one this chain requires.");
+    const analysis = analyzeBlock(block, height, { powLimitBits: REGTEST_BITS });
+    const failed = analysis.checks.find((c) => !c.ok);
+    if (failed) return reject(`${failed.name}: ${failed.detail}`);
+    if (analysis.weight > MAX_BLOCK_WEIGHT) return reject("The block is over the weight limit.");
+    const side: SandboxBlock = { height, hash, block, fees: 0n, coinbaseValue: block.transactions[0]!.outputs.reduce((n, o) => n + o.value, 0n) };
+    this.byHash.set(hash, side);
+    if (height > this.height) return this.reorganizeTo(hash);
+    this.changed();
+    return { ok: true, block: side, status: "side" };
+  }
+
+  /** Blocks this node has seen that are not on its chain: losers of a race, kept in case their branch grows. */
+  staleBlocks(): SandboxBlock[] {
+    return [...this.byHash.values()].filter((b) => this.blocks[b.height]?.hash !== b.hash).sort((a, b) => a.height - b.height);
+  }
+
+  /** How many blocks deep a transaction is: 1 when it is in the newest block, 0 when it is not in a block. */
+  confirmations(txid: string): number {
+    const found = this.txs.get(txid);
+    return found?.height == null ? 0 : this.height - found.height + 1;
+  }
+
+  /**
+   * A copy of this chain as it was at `atHeight`, which can then go its own way. Two chains that share a history can
+   * hand each other blocks: that is how a rival branch is made.
+   */
+  fork(atHeight: number = this.height, options: Partial<ChainOptions> = {}): SandboxChain {
+    const copy = new SandboxChain({ now: this.now, coinbaseMaturity: this.coinbaseMaturity, ...options, genesis: this.blocks[0]!.block });
+    for (let h = 1; h <= atHeight; h++) {
+      const result = copy.submitBlock(this.blocks[h]!.block);
+      if (!result.ok) throw new Error(`could not copy block ${h}: ${result.reason}`);
+    }
+    return copy;
+  }
+
+  private reorganizeTo(tipHash: string): BlockVerdict {
+    // Walk back from the new tip until we meet the chain we are on.
+    const branch: SandboxBlock[] = [];
+    let cursor = this.byHash.get(tipHash)!;
+    while (this.blocks[cursor.height]?.hash !== cursor.hash) {
+      branch.unshift(cursor);
+      cursor = this.byHash.get(cursor.block.header.prevBlockHash)!;
+    }
+    const forkHeight = cursor.height;
+
+    const old: SandboxBlock[] = [];
+    while (this.height > forkHeight) old.unshift(this.disconnectTip());
+
+    const connected: SandboxBlock[] = [];
+    for (const candidate of branch) {
+      const result = this.connectBlock(candidate.block, { mempool: false });
+      if (!result.ok) {
+        // The longer branch is not valid after all. Go back to the chain we had, and forget the bad block and all that builds on it.
+        while (this.height > forkHeight) this.disconnectTip();
+        for (const o of old) {
+          const back = this.connectBlock(o.block, { mempool: false });
+          if (!back.ok) throw new Error(`could not restore the old chain: ${back.reason}`);
+        }
+        this.forget(candidate.hash);
+        this.changed();
+        return { ok: false, reason: `The longer branch was rejected: its block ${candidate.height} is invalid. ${result.reason}` };
+      }
+      connected.push(result.block);
+    }
+
+    // Payments that were confirmed on the old branch: back to the mempool, unless the new branch confirmed them too or they no longer work.
+    const confirmedNow = new Set(connected.flatMap((b) => b.block.transactions.map(txidOf)));
+    for (const id of confirmedNow) this.mempool.delete(id);
+    const returned: string[] = [];
+    const dropped: string[] = [];
+    for (const ob of old) {
+      for (const tx of ob.block.transactions.slice(1)) {
+        const id = txidOf(tx);
+        if (confirmedNow.has(id)) continue;
+        (this.submitTransaction(tx).ok ? returned : dropped).push(id);
+      }
+    }
+    this.pruneMempool();
+    const event: ReorgEvent = { forkHeight, disconnected: old, connected, returned, dropped };
+    this.reorgs.push(event);
+    this.changed();
+    return { ok: true, block: connected[connected.length - 1]!, status: "reorg", reorg: event };
+  }
+
+  /** Takes the tip off the chain and puts the coin set back as it was before it. */
+  private disconnectTip(): SandboxBlock {
+    const block = this.blocks.pop()!;
+    const undo = block.undo!;
+    for (const k of undo.created) this.utxos.delete(k);
+    for (const coin of undo.spent) this.utxos.set(key(coin.txid, coin.vout), coin);
+    for (const tx of block.block.transactions) this.txs.delete(txidOf(tx));
+    return block;
+  }
+
+  /** Forgets a side block and every block built on it. */
+  private forget(hash: string) {
+    const doomed = new Set([hash]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const b of this.byHash.values()) {
+        if (!doomed.has(b.hash) && doomed.has(b.block.header.prevBlockHash)) {
+          doomed.add(b.hash);
+          grew = true;
+        }
+      }
+    }
+    for (const h of doomed) this.byHash.delete(h);
+  }
+
+  /** Checks a block against the current tip and the coin set and, if it is valid, adds it. Returns why not if it is not. */
+  private connectBlock(block: Block, options: { mempool?: boolean } = {}): { ok: true; block: SandboxBlock } | { ok: false; reason: string } {
+    const reject = (reason: string) => ({ ok: false as const, reason });
     const height = this.nextHeight;
     const { header, transactions } = block;
     const hash = blockHash(header);
-    if (this.byHash.has(hash)) return reject("This block is already part of the chain.");
     const expectedPrev = height === 0 ? "00".repeat(32) : this.tip.hash;
     if (header.prevBlockHash !== expectedPrev) {
       return reject(`The block builds on ${short(header.prevBlockHash)}, not on the current tip ${short(expectedPrev)}.`);
@@ -571,7 +737,6 @@ export class SandboxChain {
 
     // Replay the block's transactions on a copy of the coin set: a transaction may spend one made earlier in the same block.
     const view = new Map(this.utxos);
-    const spent: string[] = [];
     let fees = 0n;
     const ids = new Set<string>();
     for (const [n, tx] of transactions.slice(1).entries()) {
@@ -581,11 +746,7 @@ export class SandboxChain {
       const result = this.validate(tx, (k) => view.get(k), height, this.medianTimePast());
       if (!result.ok) return reject(`Transaction ${n + 1} (${short(id)}) is invalid: ${result.reason}`);
       fees += result.fee;
-      for (const input of tx.inputs) {
-        const k = key(input.prevTxid, input.vout);
-        view.delete(k);
-        spent.push(k);
-      }
+      for (const input of tx.inputs) view.delete(key(input.prevTxid, input.vout));
       addOutputs(view, tx, id, height, false);
     }
     const coinbase = transactions[0]!;
@@ -595,21 +756,23 @@ export class SandboxChain {
       return reject(`The coinbase claims ${sats(coinbaseValue)} but the subsidy plus fees is only ${sats(allowed)}. A miner cannot pay themselves more than that.`);
     }
 
-    // Accepted. Apply it.
+    // Accepted. Apply it, noting what changed so it can be undone.
     addOutputs(view, coinbase, txidOf(coinbase), height, true);
+    const undo: { spent: Utxo[]; created: string[] } = { spent: [], created: [] };
+    for (const [k, coin] of this.utxos) if (!view.has(k)) undo.spent.push(coin);
+    for (const k of view.keys()) if (!this.utxos.has(k)) undo.created.push(k);
     this.utxos.clear();
     for (const [k, v] of view) this.utxos.set(k, v.confirmed ? v : { ...v, confirmed: true });
 
-    const stored: SandboxBlock = { height, hash, block, fees, coinbaseValue };
+    const stored: SandboxBlock = { height, hash, block, fees, coinbaseValue, undo };
     this.blocks.push(stored);
     this.byHash.set(hash, stored);
     for (const tx of transactions) {
       const id = txidOf(tx);
       this.txs.set(id, { tx, height });
-      this.mempool.delete(id);
+      if (options.mempool !== false) this.mempool.delete(id);
     }
-    this.pruneMempool();
-    this.changed();
+    if (options.mempool !== false) this.pruneMempool();
     return { ok: true, block: stored };
   }
 

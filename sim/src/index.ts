@@ -27,7 +27,7 @@ export type { LabInput, LabResult } from "./lab";
 export { PRESETS } from "./labPresets";
 export type { Expectation, LabPreset, LabTweak } from "./labPresets";
 export { COINBASE_MATURITY, dustLimit, MAX_BLOCK_WEIGHT, MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
-export type { BlockVerdict, ChainOptions, MempoolEntry, RejectCode, SandboxBlock, Utxo, Verdict } from "./chain";
+export type { BlockVerdict, ChainOptions, MempoolEntry, RejectCode, ReorgEvent, SandboxBlock, Utxo, Verdict } from "./chain";
 export { buildPayment, bumpFee, createMultisigWallet, createTimelockWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
 export type { Balance, Payment, PaymentRequest, Wallet, WalletKind } from "./wallet";
 export { EXPERIMENTS, ExperimentRun, playThrough } from "./experiments";
