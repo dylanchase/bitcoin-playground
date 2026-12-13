@@ -3,7 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "workspaces": ["engine", "data", "app"],
+  "workspaces": [
+    "engine",
+    "sim",
+    "data",
+    "app"
+  ],
   "scripts": {
     "dev": "npm run dev -w app",
     "build": "npm run build -w app",

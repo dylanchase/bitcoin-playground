@@ -9,13 +9,15 @@ private sandbox chain that runs entirely in your browser.
 engine/   Protocol logic. No UI, no network. Hand-written and tested against
           Bitcoin Core's own test vectors. Only the elliptic-curve math and hash
           functions come from vetted libraries (@noble/*).
+sim/      The sandbox's node: mempool, miner and wallets. Everything a node does
+          that is not consensus. Builds on engine. (Planned, milestone M4.)
 data/     Read-only sources of chain data behind one `ChainSource` interface.
           Today: the public mempool.space API. Later: a simulated sandbox chain.
 app/      The UI (Vite + React). An "Explore" section and a "Sandbox" section.
 ```
 
-Dependencies point one way: `app` -> `data`, `engine`. `engine` depends on nothing
-in this repo.
+Dependencies point one way: `app` -> `data` -> `sim` -> `engine`. `engine` depends on
+nothing in this repo.
 
 ## Commands
 
@@ -29,11 +31,7 @@ npm run build      # production build of the app
 
 ## Roadmap
 
-1. Engine v0: parse/serialize transactions, txid, P2PKH signature verification.
-2. First screen: decode a transaction at three levels (plain English, fields, raw hex).
-3. Script stepper: walk through a spend one opcode at a time.
-4. Mini chain: keys, UTXOs, mempool, "mine block", first guided experiment.
-5. Multisig, then SegWit and Taproot, each with an experiment.
+See [docs/PLAN.md](docs/PLAN.md) for the milestones, design decisions and open questions.
 
 ## License
 
