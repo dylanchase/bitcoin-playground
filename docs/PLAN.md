@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (421 engine tests, 37 sim tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (560 engine tests, 37 sim tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -26,8 +26,13 @@ Done and tested against real mainnet transactions (421 engine tests, 37 sim test
   `addressToScript`, checked against 119 real output scripts and the BIP173/350 vectors
 - Parsing with spans (which bytes mean what), fee and fee rate
 - Timelocks: `OP_CHECKLOCKTIMEVERIFY` (BIP65) and `OP_CHECKSEQUENCEVERIFY` (BIP68/112)
-- Spends: `verifySpend` for P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH and
-  nested SegWit. Taproot reports "not supported yet".
+- Spends: `verifySpend` for P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH, nested
+  SegWit and Taproot (key path and script path)
+- Taproot (M7): BIP340 Schnorr verification, the BIP341 signature hash and output-key
+  tweak, control blocks and script trees, tapscript rules (BIP342: `OP_CHECKSIGADD`,
+  `OP_SUCCESS`, minimal `OP_IF`, the signature-check budget). Checked against the
+  published BIP340 and BIP341 vectors and 11 real mainnet spends (key path, inscriptions,
+  `OP_CHECKSIGADD` multisigs, an annex, a script one level down a tree)
 - App: the three-level transaction decoder (M2) and the spend viewer (M1): pick a real
   transaction, step through its scripts with the stack drawn before and after each step
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
@@ -35,7 +40,9 @@ Done and tested against real mainnet transactions (421 engine tests, 37 sim test
   "try this" tweaks whose outcomes the tests pin down.
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: Taproot, blocks, the sandbox chain, the experiment format.
+Not built: blocks, the sandbox chain, the experiment format, building or signing Taproot
+outputs (the engine can compute output keys and tree roots; signing arrives with the
+sandbox).
 
 ## Milestones
 
@@ -160,6 +167,12 @@ sandbox's transaction builder (M4); the **experiment format** is M5; the
 **locktime/sequence checks at block level** belong with block validation (M3/M4).
 
 ### M7. Taproot
+
+*Status: built and verified; not yet deployed.* Every Taproot spend in the fixtures verifies, plus the BIP340 and BIP341
+vectors. The spend viewer fetches every input's previous output for a Taproot spend (up to 30
+inputs), since Taproot signatures commit to all of them, and explains which path was taken.
+Not done: Core's `script_assets_test` data (a large generated Taproot corpus), and `sim/`
+cannot create or sign Taproot outputs yet.
 
 *Moved up for the same reason: it is the newest chapter of scripts and signatures.*
 

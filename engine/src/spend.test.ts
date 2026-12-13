@@ -149,13 +149,23 @@ describe("script-hash and witness rules", () => {
     expect(verifySpend(tx, 0, { scriptPubKey: p2shOf(redeem), value: 0n }).error).toMatch(/witness data/);
   });
 
-  it("says Taproot is not supported yet", () => {
+  it("says a Taproot spend cannot be checked without every input's previous output", () => {
     const tx = withScriptSig(new Uint8Array());
-    tx.inputs[0]!.witness = [Uint8Array.of(1)];
+    tx.inputs[0]!.witness = [new Uint8Array(64)];
     const taproot = hexToBytes("5120" + "ab".repeat(32));
     const result = verifySpend(tx, 0, { scriptPubKey: taproot, value: 0n });
-    expect(result.error).toMatch(/Taproot.*not supported/);
+    expect(result.error).toMatch(/needs the previous output of every input/);
     expect(result.unsupported).toBe(true);
+  });
+
+  it("does not treat Taproot-looking programs inside P2SH as Taproot (BIP341)", () => {
+    const tx = withScriptSig(new Uint8Array());
+    const redeem = hexToBytes("5120" + "ab".repeat(32));
+    tx.inputs[0]!.scriptSig = rawPush(redeem);
+    tx.inputs[0]!.witness = [Uint8Array.of(1)];
+    const result = verifySpend(tx, 0, { scriptPubKey: p2shOf(redeem), value: 0n });
+    expect(result.valid).toBe(true);
+    expect(result.notes[0]).toMatch(/spendable by anyone/);
   });
 
   it("treats unknown witness versions as spendable by anyone, with a note", () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchTransaction, resolvePrevout } from "@playground/data";
-import { isCoinbase, scriptToAsm, verifySpend, type PrevOutput, type SpendTrace, type Transaction } from "@playground/engine";
+import { fetchTransaction, resolvePrevout, resolvePrevouts } from "@playground/data";
+import { classifyScript, isCoinbase, scriptToAsm, verifySpend, type PrevOutput, type SpendTrace, type Transaction } from "@playground/engine";
 import { formatBtc } from "./format";
 import { Stepper } from "./Stepper";
 import { SPEND_SAMPLES } from "./spendSamples";
@@ -16,6 +16,9 @@ interface Result {
   trace: SpendTrace;
 }
 
+/** Above this many inputs the viewer will not fetch every earlier transaction for a Taproot spend. */
+const MAX_TAPROOT_LOOKUPS = 30;
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function SpendViewer() {
@@ -24,9 +27,10 @@ export function SpendViewer() {
   const [inputIndex, setInputIndex] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("Loading…");
   const [error, setError] = useState("");
 
-  async function load(id: string) {
+  async function load(id: string, input = 0) {
     const clean = id.trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(clean)) {
       setError("A transaction id is 64 hexadecimal characters.");
@@ -38,7 +42,7 @@ export function SpendViewer() {
     try {
       const tx = await fetchTransaction(source, clean);
       setResult(null);
-      setInputIndex(0);
+      setInputIndex(input);
       setLoaded({ txid: clean, tx });
     } catch (e) {
       setLoaded(null);
@@ -58,12 +62,22 @@ export function SpendViewer() {
     }
     let cancelled = false;
     setBusy(true);
+    setStatus("Loading…");
     setError("");
     setResult(null);
     (async () => {
       try {
         const prev = await resolvePrevout(source, loaded.tx, inputIndex);
-        const trace = verifySpend(loaded.tx, inputIndex, prev);
+        // Taproot signatures commit to the amount and script of EVERY input, so verifying one needs all of them.
+        let prevouts: PrevOutput[] | undefined;
+        if (classifyScript(prev.scriptPubKey).type === "p2tr" && loaded.tx.inputs.length <= MAX_TAPROOT_LOOKUPS) {
+          if (loaded.tx.inputs.length > 1) setStatus(`Looking up all ${loaded.tx.inputs.length} inputs (Taproot signatures cover every one)…`);
+          prevouts = await resolvePrevouts(source, loaded.tx);
+        }
+        const trace = verifySpend(loaded.tx, inputIndex, prev, { prevouts });
+        if (!prevouts && trace.unsupported) {
+          trace.error = `${trace.error}. This transaction has ${loaded.tx.inputs.length} inputs, which is too many to look up from here.`;
+        }
         if (!cancelled) {
           setResult({ prev, trace });
         }
@@ -88,7 +102,7 @@ export function SpendViewer() {
 
       <div className="row">
         {SPEND_SAMPLES.map((s) => (
-          <button key={s.txid} onClick={() => load(s.txid)} disabled={busy}>
+          <button key={s.label} onClick={() => load(s.txid, s.input)} disabled={busy}>
             {s.label}
           </button>
         ))}
@@ -113,7 +127,7 @@ export function SpendViewer() {
       </form>
 
       {error && <p className="error">{error}</p>}
-      {busy && <p>Loading…</p>}
+      {busy && <p>{status}</p>}
 
       {loaded && (
         <>

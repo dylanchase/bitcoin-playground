@@ -257,3 +257,8 @@ td.num { font-family: ui-monospace, monospace; white-space: nowrap; }
 .field small.error { opacity: 1; }
 .lab-settings .field input { width: 11rem; }
 .lab-editors textarea { font-family: ui-monospace, monospace; width: 100%; box-sizing: border-box; }
+
+/* taproot card */
+.taproot dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0; }
+.taproot dt { opacity: 0.7; }
+.taproot dd { margin: 0; }

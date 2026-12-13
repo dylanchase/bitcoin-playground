@@ -65,6 +65,7 @@ const DESCRIPTIONS: Record<string, string> = {
   OP_CODESEPARATOR: "Marks a point in the script. Signatures checked afterwards only cover the script from here on.",
   OP_CHECKSIG: "Takes a public key and a signature off the stack and checks that the signature is valid for this transaction and that key. Pushes true if so, false if not.",
   OP_CHECKSIGVERIFY: "Like OP_CHECKSIG, but fails the script immediately if the signature is not valid.",
+  OP_CHECKSIGADD: "Taproot's replacement for multisig. Takes a public key, a number and a signature off the stack, and pushes the number plus one if the signature is valid (or the same number if the signature is empty). A 2-of-3 is three of these in a row followed by a check that the total is 2.",
   OP_CHECKMULTISIG: "Takes N public keys and M signatures off the stack (plus one extra unused item, because of an old bug) and checks that M of the keys signed, in order. Pushes true or false.",
   OP_CHECKMULTISIGVERIFY: "Like OP_CHECKMULTISIG, but fails the script immediately if the signatures are not enough.",
 
@@ -81,6 +82,8 @@ export const PHASE_DESCRIPTIONS: Record<string, string> = {
     "A script that was hidden behind a hash in the locking script (pay-to-script-hash). The spender reveals it now, and it has to match the hash.",
   "witness (P2WPKH)":
     "SegWit: the signature and public key live in a separate witness area, and are checked as if by a pay-to-public-key-hash script.",
+  "witness script (Taproot script path)":
+    "Taproot: the spender reveals one script from the tree hidden inside the output, and proves it belonged there. It runs with the remaining witness items as its inputs.",
   "witness (P2WSH)":
     "SegWit: the spender reveals a script in the witness area (its hash was in the output), and it runs with the other witness items as its inputs.",
 };

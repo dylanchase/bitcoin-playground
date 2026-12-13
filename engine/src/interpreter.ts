@@ -3,6 +3,7 @@ import { ripemd160, sha1 } from "@noble/hashes/legacy.js";
 import { bytesToHex, concatBytes } from "./bytes";
 import { sha256, sha256d } from "./hash";
 import { OP, opcodeName } from "./opcodes";
+import { verifyTaprootSpend, type TaprootInfo } from "./taproot";
 import { legacySignatureHash, segwitV0SignatureHash } from "./sighash";
 import {
   castToBool,
@@ -32,12 +33,17 @@ type Stack = Uint8Array[];
  * (also used for P2SH), "witness_v0" is SegWit (BIP143).
  */
 export interface SignatureChecker {
-  readonly sigVersion: "base" | "witness_v0";
+  readonly sigVersion: "base" | "witness_v0" | "tapscript";
   check(signature: Uint8Array, publicKey: Uint8Array, scriptCode: Uint8Array): boolean;
   /** OP_CHECKLOCKTIMEVERIFY: is the transaction's absolute locktime at least `lockTime`? */
   checkLockTime(lockTime: number): boolean;
   /** OP_CHECKSEQUENCEVERIFY: has this input waited at least `sequence` (blocks or time)? */
   checkSequence(sequence: number): boolean;
+  /**
+   * Tapscript only. Called for every NON-EMPTY signature. Throws if the signature is invalid
+   * (an invalid signature fails the whole script, rather than pushing false) and returns true otherwise.
+   */
+  checkSchnorr?(signature: Uint8Array, publicKey: Uint8Array, codeSeparatorPosition: number): boolean;
 }
 
 const LOCKTIME_THRESHOLD = 500_000_000; // below: a block height. At or above: a unix timestamp.
@@ -158,12 +164,17 @@ export function executeScript(
   checker: SignatureChecker,
   steps?: ScriptStep[],
 ): void {
-  if (script.length > MAX_SCRIPT_SIZE) throw new ScriptError("script is larger than 10,000 bytes");
+  // Tapscript (BIP342) drops the script size and operation count limits: signature checks are
+  // limited by a budget tied to the witness size instead.
+  const tap = checker.sigVersion === "tapscript";
+  if (!tap && script.length > MAX_SCRIPT_SIZE) throw new ScriptError("script is larger than 10,000 bytes");
   const ops = parseScript(script);
   const altStack: Stack = [];
   const branches: boolean[] = []; // one entry per open IF: is that branch running?
   let opCount = 0;
   let codeSeparatorEnd = 0; // byte offset where the signed script starts
+  let codeSeparatorPosition = 0xffffffff; // tapscript: index of the last OP_CODESEPARATOR, which signatures commit to
+  let currentIndex = 0;
 
   const pop = (): Uint8Array => {
     const item = stack.pop();
@@ -202,12 +213,13 @@ export function executeScript(
 
   ops.forEach((op, index) => {
     const executing = branches.every(Boolean);
+    currentIndex = index;
     const before = steps ? snapshot(stack) : [];
     const label = op.data && op.code !== OP.OP_0 ? `PUSH ${bytesToHex(op.data)}` : opcodeName(op.code);
 
     try {
       if (op.data && op.data.length > MAX_ELEMENT_SIZE) throw new ScriptError("push exceeds 520 bytes");
-      if (op.code > OP.OP_16 && ++opCount > MAX_OPS) throw new ScriptError("too many operations");
+      if (!tap && op.code > OP.OP_16 && ++opCount > MAX_OPS) throw new ScriptError("too many operations");
       // These fail the whole script even when they are in a branch that is not taken.
       if (DISABLED.has(op.code)) throw new ScriptError(`${opcodeName(op.code)} is disabled`);
       if (op.code === OP.OP_VERIF || op.code === OP.OP_VERNOTIF) throw new ScriptError(`${opcodeName(op.code)} is invalid`);
@@ -242,6 +254,17 @@ export function executeScript(
 
   if (branches.length > 0) throw new ScriptError("unbalanced OP_IF / OP_ENDIF");
 
+  /**
+   * Tapscript signature rule: an empty signature is a quiet "no"; any other signature must be
+   * valid or the whole script fails. An empty public key always fails.
+   */
+  function tapscriptSignatureOk(signature: Uint8Array, publicKey: Uint8Array): boolean {
+    if (publicKey.length === 0) throw new ScriptError("the public key is empty");
+    if (signature.length === 0) return false;
+    if (!checker.checkSchnorr) throw new ScriptError("this checker cannot verify Schnorr signatures");
+    return checker.checkSchnorr(signature, publicKey, codeSeparatorPosition);
+  }
+
   function step(op: ScriptOp, executing: boolean): void {
     const code = op.code;
 
@@ -249,7 +272,12 @@ export function executeScript(
     if (code === OP.OP_IF || code === OP.OP_NOTIF) {
       let value = false;
       if (executing) {
-        value = castToBool(pop());
+        const condition = pop();
+        // Tapscript requires the condition to be exactly empty or exactly 01, so it cannot be malleated.
+        if (tap && (condition.length > 1 || (condition.length === 1 && condition[0] !== 1))) {
+          throw new ScriptError("a tapscript OP_IF condition must be empty or 01");
+        }
+        value = castToBool(condition);
         if (code === OP.OP_NOTIF) value = !value;
       }
       branches.push(value);
@@ -398,13 +426,26 @@ export function executeScript(
       // --- signatures ---
       case OP.OP_CODESEPARATOR:
         codeSeparatorEnd = op.offset + op.size;
+        codeSeparatorPosition = currentIndex;
         return;
+
+      case OP.OP_CHECKSIGADD: {
+        // Tapscript's replacement for CHECKMULTISIG: stack is [signature, count, public key].
+        // Adds one to the count if the signature is valid, so a k-of-n is a chain of these plus a comparison.
+        if (!tap) break;
+        const publicKey = pop();
+        const count = popNum();
+        const signature = pop();
+        return push(encodeScriptNum(count + (tapscriptSignatureOk(signature, publicKey) ? 1 : 0)));
+      }
 
       case OP.OP_CHECKSIG:
       case OP.OP_CHECKSIGVERIFY: {
         const publicKey = pop();
         const signature = pop();
-        const ok = checker.check(signature, publicKey, scriptCodeWithout([signature]));
+        const ok = tap
+          ? tapscriptSignatureOk(signature, publicKey)
+          : checker.check(signature, publicKey, scriptCodeWithout([signature]));
         if (code === OP.OP_CHECKSIG) return push(bool(ok));
         if (!ok) throw new ScriptError("OP_CHECKSIGVERIFY failed");
         return;
@@ -412,6 +453,7 @@ export function executeScript(
 
       case OP.OP_CHECKMULTISIG:
       case OP.OP_CHECKMULTISIGVERIFY: {
+        if (tap) throw new ScriptError(`${opcodeName(code)} is not allowed in a tapscript: use OP_CHECKSIGADD`);
         const keyCount = popNum();
         if (keyCount < 0 || keyCount > MAX_PUBKEYS_PER_MULTISIG) throw new ScriptError("invalid public key count");
         opCount += keyCount;
@@ -465,6 +507,8 @@ export interface SpendTrace {
   finalStack: string[];
   /** Things worth knowing that are not errors. */
   notes: string[];
+  /** For a Taproot spend: which path it took and what it revealed. */
+  taproot?: TaprootInfo;
 }
 
 /** The output being spent: its locking script and amount in satoshis. */
@@ -482,14 +526,21 @@ export interface PrevOutput {
  *   3. if it is P2SH, run the redeem script the scriptSig revealed, and if
  *      that is itself a SegWit program, run that (nested SegWit)
  *
- * Supports P2PK, P2PKH, bare multisig, P2SH, P2WPKH and P2WSH. Taproot (witness
- * v1) reports "not supported yet".
+ * Supports P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH and Taproot (key path
+ * and script path). Taproot needs `options.prevouts`.
  */
 export function verifySpend(
   tx: Transaction,
   inputIndex: number,
   prevOut: PrevOutput,
-  options: { trace?: boolean } = {},
+  options: {
+    trace?: boolean;
+    /**
+     * The output spent by EVERY input of the transaction, in order. Only Taproot needs this, because
+     * its signatures commit to all of them. Without it a Taproot spend reports "can't check yet".
+     */
+    prevouts?: PrevOutput[];
+  } = {},
 ): SpendTrace {
   // Recording a step trace copies the whole stack at every instruction. That is what the
   // viewers want, but a script built to use the maximum limits would need gigabytes of it,
@@ -514,9 +565,26 @@ export function verifySpend(
   };
 
   const base = legacySignatureChecker(tx, inputIndex);
-  const runWitnessProgram = (program: WitnessProgram) => {
+  const runWitnessProgram = (program: WitnessProgram, nestedInP2sh: boolean) => {
     stack = [];
-    verifyWitnessProgram(program, input.witness, segwitV0SignatureChecker(tx, inputIndex, prevOut.value), run, trace, (s) => {
+    const segwit = segwitV0SignatureChecker(tx, inputIndex, prevOut.value);
+    if (program.version === 1 && program.program.length === 32 && !nestedInP2sh) {
+      verifyTaprootSpend({
+        program: program.program,
+        witness: input.witness,
+        tx,
+        inputIndex,
+        prevouts: options.prevouts,
+        timelocks: segwit,
+        run,
+        trace,
+        setStack: (s) => {
+          stack = s;
+        },
+      });
+      return;
+    }
+    verifyWitnessProgram(program, input.witness, segwit, run, trace, (s) => {
       stack = s;
     });
   };
@@ -534,7 +602,7 @@ export function verifySpend(
     if (native) {
       hadWitness = true;
       if (input.scriptSig.length !== 0) throw new ScriptError("a native SegWit spend must have an empty scriptSig");
-      runWitnessProgram(native);
+      runWitnessProgram(native, false);
     }
 
     if (isP2sh) {
@@ -552,7 +620,7 @@ export function verifySpend(
         if (bytesToHex(input.scriptSig) !== bytesToHex(rawPush(redeemScript))) {
           throw new ScriptError("a nested SegWit scriptSig must be a single push of the witness program");
         }
-        runWitnessProgram(nested);
+        runWitnessProgram(nested, true);
       }
     }
 
@@ -614,10 +682,8 @@ function verifyWitnessProgram(
     return;
   }
 
-  if (version === 1 && program.length === 32) {
-    throw new NotImplementedError("Taproot (witness v1) spends are not supported yet");
-  }
-
+  // Version 1 with 32 bytes is Taproot, handled by verifyTaprootSpend. Inside P2SH it is not Taproot
+  // at all (BIP341), so it falls through here like any other undefined version.
   // Unknown future versions are deliberately unconstrained so they can be soft-forked in later.
   trace.notes.push(`Witness version ${version} is not defined yet, so consensus treats this output as spendable by anyone.`);
 }

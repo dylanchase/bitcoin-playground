@@ -60,3 +60,16 @@ export {
   verifySpend,
 } from "./interpreter";
 export type { PrevOutput, ScriptStep, SignatureChecker, SpendPhase, SpendTrace } from "./interpreter";
+export {
+  hasOpSuccess,
+  schnorrVerify,
+  TAPSCRIPT_LEAF_VERSION,
+  tapBranchHash,
+  taggedHash,
+  tapLeafHash,
+  taprootOutputKey,
+  taprootSignatureHash,
+  tapTreeRoot,
+  verifyControlBlock,
+} from "./taproot";
+export type { TaprootInfo, TapTree } from "./taproot";

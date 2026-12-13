@@ -31,7 +31,7 @@ so each vector falls into one of these:
 - **Skipped: structure rules (`BADTX`).** Transactions that fail Core's `CheckTransaction`
   (no inputs, duplicate inputs, negative outputs, ...). This engine has no
   transaction-level checks yet; they arrive with block validation.
-- **Skipped: Taproot witness items.** Waits for Taproot (M7).
+- **Skipped: Taproot witness items** (`#SCRIPT#` style entries), if any appear in these files.
 
 ## Known gaps (`known-gaps.json`)
 
@@ -62,5 +62,6 @@ Core's vectors still found five real gaps, all in corners real transactions rare
 
 - **BIP143's own examples.** The SegWit signing vectors inside `script_tests.json` pass, which
   exercises the same algorithm, but the BIP's separate worked examples are not run yet.
-- **BIP341 (Taproot) vectors.** Part of M7.
-- **Core's `script_assets_test` data**, which covers Taproot scripts. Also M7.
+- **Core's `script_assets_test` data**, a large generated corpus of Taproot scripts. The BIP340
+  and BIP341 published vectors do run (`taproot.test.ts`), as do real mainnet Taproot spends
+  (`taprootSpends.test.ts`).

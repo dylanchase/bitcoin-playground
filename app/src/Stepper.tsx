@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { opToAsm, parseScript, scriptToAsm, type ScriptStep, type SpendTrace } from "@playground/engine";
 import { describeOp, PHASE_DESCRIPTIONS } from "./content/opcodes";
 import { shortHex } from "./format";
+import { TaprootCard } from "./TaprootCard";
 
 /** Steps through a script trace one instruction at a time, showing the stack and what each op does. */
 export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNode }) {
@@ -29,9 +30,17 @@ export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNo
     <div className="stepper">
       {header}
 
+      {trace.taproot && <TaprootCard info={trace.taproot} />}
+
       <div className={trace.valid ? "verdict ok" : trace.unsupported ? "verdict unknown" : "verdict bad"}>
         {trace.valid ? (
-          <>✓ Valid: the unlocking script satisfies the locking script.</>
+          trace.taproot?.path === "key" ? (
+            <>✓ Valid: the signature is correct for this output's key.</>
+          ) : trace.taproot ? (
+            <>✓ Valid: the script is part of this output, and it ran to a true result.</>
+          ) : (
+            <>✓ Valid: the unlocking script satisfies the locking script.</>
+          )
         ) : trace.unsupported ? (
           <>
             ? Can't check this one yet: {trace.error}. The scripts that did run are shown below. A real transaction
@@ -46,7 +55,7 @@ export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNo
       </div>
 
       {lastPos === 0 ? (
-        <p>There are no instructions to step through here.</p>
+        <p>{trace.taproot?.path === "key" ? "A key path spend runs no script, so there are no instructions to step through." : "There are no instructions to step through here."}</p>
       ) : (
         <>
           <div className="controls">
