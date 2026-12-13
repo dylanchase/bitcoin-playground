@@ -73,3 +73,27 @@ export {
   verifyControlBlock,
 } from "./taproot";
 export type { TaprootInfo, TapTree } from "./taproot";
+export {
+  analyzeBlock,
+  bitsToTarget,
+  blockHash,
+  blockSubsidy,
+  checkProofOfWork,
+  coinbaseHeight,
+  difficulty,
+  hashAsNumber,
+  HEADER_SIZE,
+  merkleBranch,
+  merkleLevels,
+  merkleRoot,
+  merkleRootFromBranch,
+  parseBlock,
+  parseBlockHeader,
+  POW_LIMIT_BITS,
+  readBlockHeader,
+  retargetBits,
+  RETARGET_INTERVAL,
+  serializeBlockHeader,
+  targetToBits,
+} from "./block";
+export type { Block, BlockAnalysis, BlockCheck, BlockHeader, MerkleBranch, MerkleRoot, ProofOfWork } from "./block";

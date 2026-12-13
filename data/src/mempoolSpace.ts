@@ -28,6 +28,13 @@ export function createMempoolSpaceSource(options: Options = {}): ChainSource {
     getBlockHash(height) {
       return text(`/block-height/${height}`);
     },
+    getBlockHeaderHex(blockHash) {
+      return text(`/block/${blockHash}/header`);
+    },
+    async getBlockStats(blockHash) {
+      const info = (await (await get(`/block/${blockHash}`)).json()) as { tx_count: number; size: number; weight: number };
+      return { txCount: info.tx_count, size: info.size, weight: info.weight };
+    },
     async getBlockHex(blockHash) {
       const bytes = new Uint8Array(await (await get(`/block/${blockHash}/raw`)).arrayBuffer());
       return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

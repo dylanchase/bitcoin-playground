@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (560 engine tests, 37 sim tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (688 engine tests, 37 sim tests, 10 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -35,6 +35,12 @@ Done and tested against real mainnet transactions (560 engine tests, 37 sim test
   `OP_CHECKSIGADD` multisigs, an annex, a script one level down a tree)
 - App: the three-level transaction decoder (M2) and the spend viewer (M1): pick a real
   transaction, step through its scripts with the stack drawn before and after each step
+- Blocks (M3): header parse with spans, block hash, `bits` to target and back, difficulty,
+  proof-of-work check, merkle root/tree/proof (with the CVE-2012-2459 duplicate check),
+  coinbase, BIP34 height, subsidy and implied fees, BIP141 witness commitment, and the
+  2016-block difficulty retarget. Checked against 8 real blocks (genesis to 2025) and 8
+  real retarget periods. App: latest-blocks list, block page (Beginner/Detail/Raw header),
+  "download and verify" in the browser, merkle tree and proof walk-through.
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
   with real signatures from named test keys, step through. Nine presets, each with
   "try this" tweaks whose outcomes the tests pin down.
@@ -90,7 +96,7 @@ Every transaction shown as plain English, fields, and byte-annotated hex
   fee rate, with every byte accounted for.
 - **Ship point:** deployed (GitHub Pages workflow in `.github/workflows/deploy.yml`).
 
-### M3. Blocks and the live chain
+### M3. Blocks and the live chain (built)
 
 Block parsing, merkle root, proof-of-work check, difficulty. Explorer views:
 latest blocks, a block page, a merkle tree diagram.

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchTransaction, resolvePrevouts } from "@playground/data";
 import {
   hexToBytes,
@@ -14,7 +14,16 @@ import { ViewToggle, type ViewMode } from "./ViewToggle";
 const AUTO_LOOKUP_LIMIT = 10;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function TransactionDecoder({ mode, setMode }: { mode: ViewMode; setMode: (m: ViewMode) => void }) {
+export function TransactionDecoder({
+  mode,
+  setMode,
+  request,
+}: {
+  mode: ViewMode;
+  setMode: (m: ViewMode) => void;
+  /** Ask the decoder to load a transaction (for example from a block page). A new `n` means a new request. */
+  request?: { txid: string; n: number } | null;
+}) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
   const [prevouts, setPrevouts] = useState<PrevOutput[] | null>(null);
@@ -62,6 +71,12 @@ export function TransactionDecoder({ mode, setMode }: { mode: ViewMode; setMode:
       if (gen === generation.current) setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!request) return;
+    setText(request.txid);
+    void submit(request.txid);
+  }, [request?.n]);
 
   return (
     <section>
