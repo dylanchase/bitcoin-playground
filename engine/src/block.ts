@@ -174,6 +174,64 @@ export function retargetBits(lastBits: number, firstTime: number, lastTime: numb
   return targetToBits(next);
 }
 
+export interface DifficultyContext {
+  /** The height of the block being checked. */
+  height: number;
+  /** The bits its header claims. */
+  bits: number;
+  /** The previous block's bits and time (not needed for the genesis block). */
+  prevBits?: number;
+  prevTime?: number;
+  /** The time of the block 2016 before this one: the start of the period just ended. Needed at a retarget block. */
+  periodStartTime?: number;
+}
+
+export interface DifficultyVerdict {
+  ok: boolean;
+  /** The bits the rules require here. */
+  expectedBits: number | null;
+  detail: string;
+  /** True when this block is the first of a new 2016-block period, where difficulty is recalculated. */
+  retarget: boolean;
+}
+
+/**
+ * Is this the difficulty the rules require at this point in the chain? Proof of work only shows that the hash is below
+ * the target the header CLAIMS; this checks the claim. On mainnet the rule is: inside a 2016-block period the target does
+ * not change, and on the first block of a period it is recalculated from how long the last period took.
+ */
+export function checkDifficultyRule(ctx: DifficultyContext): DifficultyVerdict {
+  const hex = (n: number) => `0x${(n >>> 0).toString(16).padStart(8, "0")}`;
+  if (ctx.height === 0) {
+    const ok = ctx.bits === POW_LIMIT_BITS;
+    return { ok, expectedBits: POW_LIMIT_BITS, retarget: false, detail: ok ? "The first block uses the easiest allowed difficulty." : `The first block must use ${hex(POW_LIMIT_BITS)}.` };
+  }
+  if (ctx.prevBits === undefined) throw new Error("the previous block's bits are needed");
+  if (ctx.height % RETARGET_INTERVAL !== 0) {
+    const ok = ctx.bits === ctx.prevBits;
+    return {
+      ok,
+      expectedBits: ctx.prevBits,
+      retarget: false,
+      detail: ok
+        ? `Inside a 2016-block period the difficulty cannot change, and this block's ${hex(ctx.bits)} matches the previous block's.`
+        : `Inside a 2016-block period the difficulty cannot change: it must be ${hex(ctx.prevBits)}, but the header says ${hex(ctx.bits)}.`,
+    };
+  }
+  if (ctx.prevTime === undefined || ctx.periodStartTime === undefined) throw new Error("the period's start and end times are needed at a retarget");
+  const expected = retargetBits(ctx.prevBits, ctx.periodStartTime, ctx.prevTime);
+  const ok = ctx.bits === expected;
+  const days = (ctx.prevTime - ctx.periodStartTime) / 86_400;
+  return {
+    ok,
+    expectedBits: expected,
+    retarget: true,
+    detail: ok
+      ? `This block starts a new period, so the difficulty is recalculated: the last 2016 blocks took ${days.toFixed(1)} days instead of 14, and the rules give ${hex(expected)}, which is what the header says.`
+      : `This block starts a new period. The last 2016 blocks took ${days.toFixed(1)} days, so the difficulty must be ${hex(expected)}, but the header says ${hex(ctx.bits)}.`,
+  };
+}
+
 // ------------------------------------------------------------------ merkle trees
 
 /** A merkle tree pairs hashes up, level by level, until one hash (the root) is left. */

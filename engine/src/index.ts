@@ -78,6 +78,7 @@ export {
   bitsToTarget,
   blockHash,
   blockSubsidy,
+  checkDifficultyRule,
   checkProofOfWork,
   coinbaseHeight,
   difficulty,
@@ -98,4 +99,4 @@ export {
   serializeBlockHeader,
   targetToBits,
 } from "./block";
-export type { Block, BlockAnalysis, BlockCheck, BlockHeader, MerkleBranch, MerkleRoot, ProofOfWork } from "./block";
+export type { Block, BlockAnalysis, BlockCheck, BlockHeader, DifficultyContext, DifficultyVerdict, MerkleBranch, MerkleRoot, ProofOfWork } from "./block";

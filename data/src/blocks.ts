@@ -1,5 +1,8 @@
 import {
   analyzeBlock,
+  checkDifficultyRule,
+  RETARGET_INTERVAL,
+  type BlockCheck,
   parseBlock,
   parseBlockHeader,
   type Block,
@@ -54,4 +57,21 @@ export async function fetchAndCheckBlock(
     throw new Error(`The source sent a block that hashes to ${analysis.hash}, not the ${blockHash} that was asked for.`);
   }
   return { block, analysis };
+}
+
+/**
+ * Checks that a block's difficulty is the one the rules require at its height, which proof of work alone cannot tell you.
+ * It needs the previous block's header, and at the first block of a 2016-block period the header from 2016 blocks earlier
+ * too: two small downloads. Real (mainnet) rules; a test chain does not retarget.
+ */
+export async function checkBlockDifficulty(source: ChainSource, height: number, header: BlockHeader): Promise<BlockCheck> {
+  const headerAt = async (h: number) => fetchBlockHeader(source, await source.getBlockHash(h));
+  if (height === 0) {
+    const v = checkDifficultyRule({ height, bits: header.bits });
+    return { name: "Difficulty", ok: v.ok, detail: v.detail };
+  }
+  const prev = await headerAt(height - 1);
+  const start = height % RETARGET_INTERVAL === 0 ? await headerAt(height - RETARGET_INTERVAL) : undefined;
+  const v = checkDifficultyRule({ height, bits: header.bits, prevBits: prev.bits, prevTime: prev.time, periodStartTime: start?.time });
+  return { name: "Difficulty", ok: v.ok, detail: v.detail };
 }

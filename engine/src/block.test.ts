@@ -4,6 +4,7 @@ import {
   bitsToTarget,
   blockHash,
   blockSubsidy,
+  checkDifficultyRule,
   checkProofOfWork,
   coinbaseHeight,
   difficulty,
@@ -23,6 +24,7 @@ import {
 import { bytesToHex, hexToBytes } from "./bytes";
 import blocks from "./fixtures/real-blocks.json";
 import epochs from "./fixtures/real-epochs.json";
+import pairs from "./fixtures/real-header-pairs.json";
 import { serializeTransaction, txid } from "./transaction";
 
 describe("real block headers", () => {
@@ -336,5 +338,41 @@ describe("block subsidy", () => {
     expect(blockSubsidy(840_000)).toBe(312_500_000n);
     expect(blockSubsidy(210_000 * 33)).toBe(0n); // below one satoshi after 33 halvings
     expect(blockSubsidy(210_000 * 64)).toBe(0n);
+  });
+});
+
+describe("the difficulty rule", () => {
+  const parse = (h: string) => parseBlockHeader(h).header;
+
+  it("accepts every real block, inside a period and at a retarget", () => {
+    for (const [prev, cur] of pairs) {
+      const v = checkDifficultyRule({ height: cur!.height, bits: parse(cur!.header).bits, prevBits: parse(prev!.header).bits, prevTime: parse(prev!.header).time });
+      expect(v, `block ${cur!.height}`).toMatchObject({ ok: true, retarget: false });
+    }
+    for (const e of epochs) {
+      const next = parse(e.next.header);
+      const last = parse(e.last.header);
+      const v = checkDifficultyRule({ height: e.height, bits: next.bits, prevBits: last.bits, prevTime: last.time, periodStartTime: parse(e.first.header).time });
+      expect(v, `retarget at ${e.height}`).toMatchObject({ ok: true, retarget: true });
+    }
+    expect(checkDifficultyRule({ height: 0, bits: 0x1d00ffff }).ok).toBe(true);
+  });
+
+  it("rejects a header that claims the wrong difficulty", () => {
+    const [prev, cur] = pairs[2]!;
+    const bits = parse(cur!.header).bits;
+    const easier = checkDifficultyRule({ height: cur!.height, bits: bits + 1, prevBits: parse(prev!.header).bits, prevTime: 0 });
+    expect(easier.ok).toBe(false);
+    expect(easier.detail).toMatch(/cannot change/);
+    const e = epochs[3]!;
+    const last = parse(e.last.header);
+    const bad = checkDifficultyRule({ height: e.height, bits: parse(e.next.header).bits + 1, prevBits: last.bits, prevTime: last.time, periodStartTime: parse(e.first.header).time });
+    expect(bad.ok).toBe(false);
+    expect(checkDifficultyRule({ height: 0, bits: 0x1c00ffff }).ok).toBe(false);
+  });
+
+  it("asks for what it needs", () => {
+    expect(() => checkDifficultyRule({ height: 5, bits: 1 })).toThrow(/previous/);
+    expect(() => checkDifficultyRule({ height: 2016, bits: 1, prevBits: 1 })).toThrow(/start and end/);
   });
 });

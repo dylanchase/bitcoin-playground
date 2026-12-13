@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { fetchAndCheckBlock, fetchRecentBlocks } from "./blocks";
+import { parseBlockHeader } from "@playground/engine";
+import { checkBlockDifficulty, fetchAndCheckBlock, fetchRecentBlocks } from "./blocks";
+import epochs from "../../engine/src/fixtures/real-epochs.json";
+import pairs from "../../engine/src/fixtures/real-header-pairs.json";
 import type { ChainSource } from "./types";
 import blocks from "../../engine/src/fixtures/real-blocks.json";
 
@@ -42,5 +45,47 @@ describe("blocks", () => {
     expect(list[0]!.header.bits).toBe(chain[2]!.meta.bits);
     expect(list[0]!.stats.txCount).toBe(3);
     expect((await fetchRecentBlocks(s, 10)).map((b) => b.height)).toEqual([2, 1, 0]); // never below the genesis block
+  });
+});
+
+describe("checking the difficulty against the chain", () => {
+  /** A chain source that knows only some real headers, by height. */
+  function headers(list: { height: number; hash: string; header: string }[]): ChainSource {
+    const byHeight = new Map(list.map((h) => [h.height, h]));
+    const byHash = new Map(list.map((h) => [h.hash, h]));
+    return {
+      getTipHeight: async () => 0,
+      getBlockHash: async (h) => byHeight.get(h)?.hash ?? (() => { throw new Error("no header at " + h); })(),
+      getBlockHeaderHex: async (hash) => byHash.get(hash)!.header,
+      getBlockStats: async () => ({ txCount: 0, size: 0, weight: 0 }),
+      getBlockHex: async () => "",
+      getTxHex: async () => "",
+      getMempoolTxids: async () => [],
+    };
+  }
+
+  it("passes a block in the middle of a period, using the one before it", async () => {
+    const [prev, cur] = pairs[3]!;
+    const result = await checkBlockDifficulty(headers([prev!, cur!]), cur!.height, parseBlockHeader(cur!.header).header);
+    expect(result).toMatchObject({ name: "Difficulty", ok: true });
+    expect(result.detail).toMatch(/cannot change/);
+  });
+
+  it("passes a retarget block, using the headers either side of the period", async () => {
+    const e = epochs[5]!;
+    const result = await checkBlockDifficulty(headers([{ height: e.height - 2016, ...e.first }, { height: e.height - 1, ...e.last }, { height: e.height, ...e.next }]), e.height, parseBlockHeader(e.next.header).header);
+    expect(result.ok).toBe(true);
+    expect(result.detail).toMatch(/recalculated/);
+  });
+
+  it("fails a header that claims easier difficulty than it is allowed", async () => {
+    const [prev, cur] = pairs[3]!;
+    const header = { ...parseBlockHeader(cur!.header).header, bits: parseBlockHeader(cur!.header).header.bits + 1 };
+    expect((await checkBlockDifficulty(headers([prev!, cur!]), cur!.height, header)).ok).toBe(false);
+  });
+
+  it("checks the first block", async () => {
+    const genesis = blocks[0]!;
+    expect((await checkBlockDifficulty(headers([]), 0, parseBlockHeader(genesis.hex.slice(0, 160)).header)).ok).toBe(true);
   });
 });

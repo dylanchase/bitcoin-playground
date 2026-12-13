@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchAndCheckBlock, type LoadedBlock } from "@playground/data";
+import { checkBlockDifficulty, fetchAndCheckBlock, type LoadedBlock } from "@playground/data";
 import {
   bytesToHex,
   checkProofOfWork,
@@ -7,6 +7,7 @@ import {
   hexToBytes,
   parseBlockHeader,
   transactionSize,
+  type BlockCheck,
   type BlockHeader,
   type Span,
 } from "@playground/engine";
@@ -49,6 +50,9 @@ export function BlockPage(props: Props) {
   const [data, setData] = useState<HeaderData | null>(null);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState<LoadedBlock | null>(null);
+  /** Checks that need other blocks, run after the block itself is checked. null: not run (a test chain has no retargeting). */
+  const [extra, setExtra] = useState<BlockCheck[]>([]);
+  const [extraNote, setExtraNote] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
 
@@ -56,6 +60,8 @@ export function BlockPage(props: Props) {
     let cancelled = false;
     setData(null);
     setLoaded(null);
+    setExtra([]);
+    setExtraNote("");
     setError("");
     setVerifyError("");
     (async () => {
@@ -77,7 +83,21 @@ export function BlockPage(props: Props) {
     setVerifying(true);
     setVerifyError("");
     try {
-      setLoaded(await fetchAndCheckBlock(source, target.hash, target.height ?? undefined, { powLimitBits }));
+      const result = await fetchAndCheckBlock(source, target.hash, target.height ?? undefined, { powLimitBits });
+      setLoaded(result);
+      if (powLimitBits === undefined) {
+        // Proof of work shows the hash meets the header's own target. Is that the target the rules demand here?
+        const height = target.height ?? result.analysis.coinbaseHeight;
+        if (height === null || height === undefined) {
+          setExtraNote("The difficulty was not checked: this block's height is not known.");
+        } else {
+          try {
+            setExtra([await checkBlockDifficulty(source, height, result.block.header)]);
+          } catch (e) {
+            setExtraNote(`The difficulty could not be checked: ${message(e)}`);
+          }
+        }
+      }
     } catch (e) {
       setVerifyError(message(e));
     } finally {
@@ -160,7 +180,7 @@ export function BlockPage(props: Props) {
             </p>
           </div>
 
-          <VerifyCard {...{ loaded, verifying, verifyError, verify, stats, onDecode }} />
+          <VerifyCard {...{ loaded, verifying, verifyError, verify, stats, onDecode, extra, extraNote, checkedDifficulty: powLimitBits === undefined }} />
           <Glossary />
         </>
       )}
@@ -215,7 +235,7 @@ export function BlockPage(props: Props) {
               </>
             )}
           </dl>
-          <VerifyCard {...{ loaded, verifying, verifyError, verify, stats, onDecode }} />
+          <VerifyCard {...{ loaded, verifying, verifyError, verify, stats, onDecode, extra, extraNote, checkedDifficulty: powLimitBits === undefined }} />
         </>
       )}
 
@@ -247,8 +267,11 @@ function VerifyCard(props: {
   verify: () => void;
   stats: BlockStats;
   onDecode: (txid: string) => void;
+  extra: BlockCheck[];
+  extraNote: string;
+  checkedDifficulty: boolean;
 }) {
-  const { loaded, verifying, verifyError, verify, stats, onDecode } = props;
+  const { loaded, verifying, verifyError, verify, stats, onDecode, extra, extraNote, checkedDifficulty } = props;
   const [shown, setShown] = useState(25);
   const sizes = useMemo(() => (loaded ? loaded.block.transactions.map((t) => transactionSize(t)) : []), [loaded]);
 
@@ -275,19 +298,23 @@ function VerifyCard(props: {
   return (
     <>
       <h3>Checked in your browser</h3>
-      <div className={analysis.valid ? "verdict ok" : "verdict bad"}>
-        {analysis.valid ? "✓ Every check passed." : "✗ Something does not add up."}
+      <div className={analysis.valid && extra.every((c) => c.ok) ? "verdict ok" : "verdict bad"}>
+        {analysis.valid && extra.every((c) => c.ok) ? "✓ Every check passed." : "✗ Something does not add up."}
       </div>
       <ul className="checks">
-        {analysis.checks.map((c) => (
+        {[...analysis.checks, ...extra].map((c) => (
           <li key={c.name} className={c.ok ? "ok-text" : "bad-text"}>
             <strong>{c.ok ? "✓" : "✗"} {c.name}.</strong> <span className="check-detail">{c.detail}</span>
           </li>
         ))}
       </ul>
       <p className="small">
-        Not checked here: that each transaction's signatures are valid and its inputs unspent (that needs every earlier block), and that
-        the difficulty is right for this point in the chain.
+        Not checked here: that each transaction's signatures are valid and its inputs unspent (that needs every earlier block).
+        {checkedDifficulty
+          ? extraNote
+            ? ` ${extraNote}`
+            : ""
+          : " This test chain has a fixed difficulty, so there is no difficulty rule to check."}
       </p>
 
       <h3>How the transactions add up to the merkle root</h3>

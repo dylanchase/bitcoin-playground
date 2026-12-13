@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document. Last updated after the P2SH/SegWit engine work.
+A living document. Last updated after the sandbox (M4), experiments (M5), reorgs and the block difficulty check. Only M8 is left.
 
 ## Goals
 
@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (691 engine tests, 127 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (694 engine tests, 135 sim tests, 15 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -50,16 +50,18 @@ Done and tested against real mainnet transactions (691 engine tests, 127 sim tes
   block pages and transaction decoder show it unchanged. Replace-by-fee (BIP125, opt-in signalling, the fee rules) and relative time locks (BIP68) are enforced. Reorganizations work: the chain keeps side branches, undoes blocks from stored undo data, switches to a longer valid branch, returns payments to the mempool, and reverts if the new branch turns out invalid. `fork()` makes a rival copy to build a competing branch on.
 - Experiments (M5, `sim/src/experiments/`): declarative steps (intro, prediction, action on a real chain,
   observations, explanation) run by one runner for both the Sandbox tab and the tests, so an experiment that
-  stops being true fails CI. Five built: Your first transaction, The stuck transaction (small blocks,
-  replace-by-fee), Break a signature, Money on a timer (CSV), Rewrite history (a reorg double spend).
+  stops being true fails CI. Seven built: Your first transaction, The stuck transaction (small blocks,
+  replace-by-fee), Break a signature, Money on a timer (CSV), Rewrite history (a reorg double spend), The 2-of-3 vault, Taproot: two ways in.
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
   with real signatures from named test keys, step through. Nine presets, each with
   "try this" tweaks whose outcomes the tests pin down.
+- Difficulty rule check (`checkDifficultyRule`, `checkBlockDifficulty`): the block page also verifies that a
+  header's difficulty is what the rules require at its height (unchanged inside a period, recalculated at
+  each 2016-block boundary), checked against 8 real retarget periods and 4 real header pairs.
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: blocks, the sandbox chain, the experiment format, building or signing Taproot
-outputs (the engine can compute output keys and tree roots; signing arrives with the
-sandbox).
+Not built: the live mempool and fee market view, and a connection to a real bitcoind (M8).
+Known gaps are listed in `docs/CORE_VECTORS.md` (for example lax DER for pre-2015 signatures).
 
 ## Milestones
 
@@ -149,7 +151,7 @@ instant free coins. Validated by the same engine as the explorer.
   payment, watch it sit in the mempool, mine it, see the balances change. A
   double spend attempt is rejected with a readable reason.
 
-### M5. Experiments (built: four experiments, played headless in CI)
+### M5. Experiments (built: seven experiments, played headless in CI)
 
 A small format for guided experiments, plus the first three:
 

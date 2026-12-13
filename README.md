@@ -5,21 +5,56 @@ private sandbox chain that runs entirely in your browser.
 
 **Live site: https://dylanchase.github.io/bitcoin-playground/** (rebuilt and redeployed on every push to `main`, only if the tests pass)
 
-## Layout
+It is built for curious beginners, with room to grow into a developer tool. Nothing
+is a course: you click, change something, and watch what the network does.
+
+## What you can do
+
+**Explore** (the real chain, read-only, via the public mempool.space API)
+- **Blocks.** The latest blocks, any block by height or hash. Download a whole block and your
+  browser checks it itself: the merkle root against the transactions, the proof of work, the
+  coinbase and subsidy, the SegWit witness commitment, and that the difficulty is the one the
+  rules require at that height. A merkle tree and proof walk-through shows how a transaction is
+  tied to the block header.
+- **Decode a transaction.** Paste a txid or raw hex. Three levels: plain English, every field, and
+  the actual bytes with hover explanations.
+- **Step through a spend.** Watch the script of any input run one opcode at a time, with the stack
+  drawn at each step. P2PKH, P2SH, SegWit, multisig and Taproot.
+
+**Sandbox** (a private chain in your page; free coins, instant mining, nothing saved)
+- **Experiments.** Guided tries where you predict first, then see what happens: your first
+  transaction, a stuck transaction and replace-by-fee, breaking a signature, money on a timer,
+  rewriting history with a reorg, a 2-of-3 vault, and Taproot's two ways in.
+- **Wallets and mining.** Single-key wallets (legacy, SegWit, Taproot), 2-of-3 multisig (SegWit and
+  Taproot), and timelocks. Send payments, set fees, pick who signs, watch the mempool, try a
+  double spend.
+- **Blocks and Decode** work on the sandbox chain exactly as on the real one.
+- **Script lab.** Write any two scripts, run them with real signatures, and step through.
+
+## How it is built
 
 ```
 engine/   Protocol logic. No UI, no network. Hand-written and tested against
-          Bitcoin Core's own test vectors. Only the elliptic-curve math and hash
-          functions come from vetted libraries (@noble/*).
-sim/      The sandbox's node: mempool, miner and wallets. Everything a node does
-          that is not consensus. Builds on engine. (Planned, milestone M4.)
-data/     Read-only sources of chain data behind one `ChainSource` interface.
-          Today: the public mempool.space API. Later: a simulated sandbox chain.
-app/      The UI (Vite + React). An "Explore" section and a "Sandbox" section.
+          Bitcoin Core's own test vectors and real mainnet data. Only the elliptic-curve
+          math and hash functions come from vetted libraries (@noble/*).
+sim/      The sandbox's node: UTXO set, mempool, miner, block validation, reorgs,
+          wallets, and the experiments. Everything a node does that is not consensus,
+          built on engine's consensus code.
+data/     Chain data behind one `ChainSource` interface: the public mempool.space API,
+          or the sandbox chain. The same pages show either.
+app/      The UI (Vite + React).
+docs/     PLAN.md (milestones and decisions) and CORE_VECTORS.md (what the test
+          suite covers, and its known gaps).
 ```
 
 Dependencies point one way: `app` -> `data` -> `sim` -> `engine`. `engine` depends on
 nothing in this repo.
+
+The goal is to understand the protocol, not wrap a library, so the consensus code is written
+by hand and checked against the real thing: about 2,000 of Bitcoin Core's own script, signature
+hash and transaction test vectors, the published BIP340/341 vectors, real mainnet blocks from
+the genesis block to 2025, real difficulty retargets, and real Taproot spends. The experiments
+are tested too: each is played through in CI, so one that stops being true fails the build.
 
 ## Commands
 
@@ -31,9 +66,15 @@ npm run typecheck  # type-check all packages
 npm run build      # production build of the app
 ```
 
+## Safety
+
+The sandbox's keys are derived from their names ("alice", "bob"...), so anyone can compute them.
+They exist only for experiments. Never send real bitcoin to a sandbox address.
+
 ## Roadmap
 
 See [docs/PLAN.md](docs/PLAN.md) for the milestones, design decisions and open questions.
+What is left: a live mempool and fee-market view, and connecting a real regtest `bitcoind`.
 
 ## License
 
