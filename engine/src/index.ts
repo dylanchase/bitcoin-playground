@@ -4,6 +4,7 @@ export { hash160, hashToDisplayHex, sha256, sha256d } from "./hash";
 export { ByteReader, ByteWriter } from "./reader";
 export {
   hasWitness,
+  isCoinbase,
   parseTransaction,
   readTransaction,
   serializeTransaction,
@@ -25,6 +26,7 @@ export {
   ScriptError,
   scriptFromAsm,
   scriptToAsm,
+  NotImplementedError,
 } from "./script";
 export type { ScriptOp } from "./script";
 export {

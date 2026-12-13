@@ -8,6 +8,14 @@ export class ScriptError extends Error {
   }
 }
 
+/** The engine does not implement this yet. The spend may well be valid; we just cannot check it. */
+export class NotImplementedError extends ScriptError {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotImplementedError";
+  }
+}
+
 /** One instruction: either an opcode, or a push of some data. */
 export interface ScriptOp {
   /** The opcode byte (for pushes, the push opcode: 0x01..0x4e, or 0x00 for OP_0). */

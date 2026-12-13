@@ -8,6 +8,7 @@ import {
   wtxid,
   type Transaction,
 } from "@playground/engine";
+import { formatBtc } from "./format";
 import { SAMPLES } from "./samples";
 
 function decode(hex: string): { tx: Transaction } | { error: string } {
@@ -102,10 +103,4 @@ function Decoded({ tx }: { tx: Transaction }) {
       ))}
     </div>
   );
-}
-
-function formatBtc(sats: bigint): string {
-  const whole = sats / 100_000_000n;
-  const frac = (sats % 100_000_000n).toString().padStart(8, "0");
-  return `${whole}.${frac}`;
 }

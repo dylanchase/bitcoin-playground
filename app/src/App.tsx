@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { SpendViewer } from "./SpendViewer";
 import { TransactionDecoder } from "./TransactionDecoder";
 
 type Section = "explore" | "sandbox";
+type Tool = "decode" | "spend";
 
 export function App() {
   const [section, setSection] = useState<Section>("explore");
+  const [tool, setTool] = useState<Tool>("spend");
 
   return (
     <div className="shell">
@@ -22,7 +25,17 @@ export function App() {
 
       <main>
         {section === "explore" ? (
-          <TransactionDecoder />
+          <>
+            <nav className="subnav" aria-label="Explore tools">
+              <button aria-pressed={tool === "spend"} onClick={() => setTool("spend")}>
+                Step through a spend
+              </button>
+              <button aria-pressed={tool === "decode"} onClick={() => setTool("decode")}>
+                Decode a transaction
+              </button>
+            </nav>
+            {tool === "spend" ? <SpendViewer /> : <TransactionDecoder />}
+          </>
         ) : (
           <section>
             <h2>Sandbox</h2>

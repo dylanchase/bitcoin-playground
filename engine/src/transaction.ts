@@ -152,3 +152,9 @@ export function transactionSize(tx: Transaction): TxSize {
   const weight = baseSize * 3 + size;
   return { size, weight, vsize: Math.ceil(weight / 4) };
 }
+
+/** A coinbase transaction has one input that spends nothing: all-zero txid, vout 0xffffffff. */
+export function isCoinbase(tx: Transaction): boolean {
+  const input = tx.inputs[0];
+  return tx.inputs.length === 1 && input!.vout === 0xffffffff && /^0+$/.test(input!.prevTxid);
+}

@@ -269,3 +269,27 @@ describe("signature hash quirks", () => {
     expect(run("OP_1 OP_1 OP_CHECKSIG", alwaysChecker)).toEqual(["01"]);
   });
 });
+
+describe("trace of a failing script", () => {
+  it("records the failing instruction last, with its error", () => {
+    const steps: import("./index").ScriptStep[] = [];
+    expect(() => executeScript(scriptFromAsm("OP_1 OP_2 OP_EQUALVERIFY OP_1"), [], neverChecker, steps)).toThrow();
+    expect(steps.map((s) => s.op)).toEqual(["OP_1", "OP_2", "OP_EQUALVERIFY"]);
+    const last = steps.at(-1)!;
+    expect(last.error).toMatch(/EQUALVERIFY failed/);
+    expect(last.stackAfter).toEqual(["01", "02"]);
+  });
+
+  it("spend phases carry their script", () => {
+    const script = scriptFromAsm("OP_1");
+    const tx: Transaction = {
+      version: 1,
+      inputs: [{ prevTxid: "44".repeat(32), vout: 0, scriptSig: new Uint8Array(), sequence: 0, witness: [] }],
+      outputs: [],
+      lockTime: 0,
+    };
+    const trace = verifySpend(tx, 0, { scriptPubKey: script, value: 0n });
+    expect(trace.valid).toBe(true);
+    expect(trace.phases[1]!.script).toEqual(script);
+  });
+});

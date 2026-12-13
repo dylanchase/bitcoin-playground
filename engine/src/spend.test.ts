@@ -153,7 +153,9 @@ describe("script-hash and witness rules", () => {
     const tx = withScriptSig(new Uint8Array());
     tx.inputs[0]!.witness = [Uint8Array.of(1)];
     const taproot = hexToBytes("5120" + "ab".repeat(32));
-    expect(verifySpend(tx, 0, { scriptPubKey: taproot, value: 0n }).error).toMatch(/Taproot.*not supported/);
+    const result = verifySpend(tx, 0, { scriptPubKey: taproot, value: 0n });
+    expect(result.error).toMatch(/Taproot.*not supported/);
+    expect(result.unsupported).toBe(true);
   });
 
   it("treats unknown witness versions as spendable by anyone, with a note", () => {

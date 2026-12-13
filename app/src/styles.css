@@ -86,3 +86,130 @@ dl {
 dd {
   margin: 0;
 }
+
+input[type="text"], input:not([type]) {
+  flex: 1;
+  min-width: 12rem;
+  padding: 0.4rem 0.6rem;
+  font-family: ui-monospace, monospace;
+}
+
+button {
+  font: inherit;
+}
+
+.subnav {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+  border-bottom: 1px solid #8884;
+  padding-bottom: 0.5rem;
+}
+
+.subnav button, .row button, .controls button {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid #8886;
+  border-radius: 0.4rem;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.subnav button[aria-pressed="true"], .row button[aria-pressed="true"] {
+  border-color: #f7931a;
+  box-shadow: inset 0 -2px 0 #f7931a;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.row {
+  align-items: center;
+}
+
+.verdict {
+  border-radius: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  margin: 0.75rem 0;
+}
+.verdict.ok { background: #1f8a4c33; border: 1px solid #1f8a4c; }
+.verdict.bad { background: #d3333333; border: 1px solid #d33; }
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.controls input[type="range"] { flex: 1; min-width: 8rem; }
+
+.explain {
+  border: 1px solid #8884;
+  border-radius: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 1rem;
+  min-height: 3.5rem;
+}
+
+code.inline {
+  display: inline;
+  background: #8883;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: 1fr minmax(12rem, 16rem);
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 40rem) {
+  .columns { grid-template-columns: 1fr; }
+}
+
+.phase { margin-bottom: 1rem; }
+.phase-name {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+}
+.phase-help { font-size: 0.85rem; opacity: 0.75; margin-bottom: 0.4rem; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid #8886;
+  border-radius: 0.3rem;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.chip.unrun { opacity: 0.4; cursor: default; }
+.chip.done { background: #8883; }
+.chip.current { background: #f7931a; border-color: #f7931a; color: #000; }
+.chip.skipped { text-decoration: line-through; }
+.chip.failed { background: #d33; border-color: #d33; color: #fff; }
+
+.stacks { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.stack { border: 1px solid #8886; border-radius: 0.4rem; padding: 0.5rem; min-height: 6rem; }
+.stack.muted { opacity: 0.6; }
+.stack-item {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  background: #8883;
+  border-radius: 0.25rem;
+  padding: 0.2rem 0.4rem;
+  margin-top: 0.3rem;
+  overflow-wrap: anywhere;
+}
+.stack-empty { font-size: 0.8rem; opacity: 0.6; margin-top: 0.3rem; }
+.top-tag { font-size: 0.6rem; text-transform: uppercase; opacity: 0.6; margin-right: 0.3rem; }
+.size { opacity: 0.6; }
+.verdict.unknown { background: #f7931a26; border: 1px solid #f7931a; }

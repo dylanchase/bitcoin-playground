@@ -8,6 +8,7 @@ import {
   castToBool,
   decodeScriptNum,
   encodeScriptNum,
+  NotImplementedError,
   parseScript,
   pushData,
   rawPush,
@@ -73,6 +74,8 @@ export interface ScriptStep {
   executed: boolean;
   stackBefore: string[];
   stackAfter: string[];
+  /** Set on the instruction that made the script fail. It is the last step recorded. */
+  error?: string;
 }
 
 const snapshot = (stack: Stack) => stack.map((item) => bytesToHex(item));
@@ -140,28 +143,41 @@ export function executeScript(
   ops.forEach((op, index) => {
     const executing = branches.every(Boolean);
     const before = steps ? snapshot(stack) : [];
+    const label = op.data && op.code !== OP.OP_0 ? `PUSH ${bytesToHex(op.data)}` : opcodeName(op.code);
 
-    if (op.data && op.data.length > MAX_ELEMENT_SIZE) throw new ScriptError("push exceeds 520 bytes");
-    if (op.code > OP.OP_16 && ++opCount > MAX_OPS) throw new ScriptError("too many operations");
-    // These fail the whole script even when they are in a branch that is not taken.
-    if (DISABLED.has(op.code)) throw new ScriptError(`${opcodeName(op.code)} is disabled`);
-    if (op.code === OP.OP_VERIF || op.code === OP.OP_VERNOTIF) throw new ScriptError(`${opcodeName(op.code)} is invalid`);
+    try {
+      if (op.data && op.data.length > MAX_ELEMENT_SIZE) throw new ScriptError("push exceeds 520 bytes");
+      if (op.code > OP.OP_16 && ++opCount > MAX_OPS) throw new ScriptError("too many operations");
+      // These fail the whole script even when they are in a branch that is not taken.
+      if (DISABLED.has(op.code)) throw new ScriptError(`${opcodeName(op.code)} is disabled`);
+      if (op.code === OP.OP_VERIF || op.code === OP.OP_VERNOTIF) throw new ScriptError(`${opcodeName(op.code)} is invalid`);
 
-    if (executing || (op.code >= OP.OP_IF && op.code <= OP.OP_ENDIF)) {
-      step(op, executing);
-    }
+      if (executing || (op.code >= OP.OP_IF && op.code <= OP.OP_ENDIF)) {
+        step(op, executing);
+      }
 
-    if (stack.length + altStack.length > MAX_STACK_SIZE) throw new ScriptError("stack too large");
-    if (steps) {
-      steps.push({
+      if (stack.length + altStack.length > MAX_STACK_SIZE) throw new ScriptError("stack too large");
+    } catch (e) {
+      // Record the instruction that failed, so a debugger can point at it.
+      steps?.push({
         index,
-        op: op.data && op.code !== OP.OP_0 ? `PUSH ${bytesToHex(op.data)}` : opcodeName(op.code),
-        // IF/ELSE/ENDIF always run: they are how the interpreter tracks which branch is live.
-        executed: executing || (op.code >= OP.OP_IF && op.code <= OP.OP_ENDIF),
+        op: label,
+        executed: true,
         stackBefore: before,
-        stackAfter: snapshot(stack),
+        stackAfter: before,
+        error: e instanceof Error ? e.message : String(e),
       });
+      throw e;
     }
+
+    steps?.push({
+      index,
+      op: label,
+      // IF/ELSE/ENDIF always run: they are how the interpreter tracks which branch is live.
+      executed: executing || (op.code >= OP.OP_IF && op.code <= OP.OP_ENDIF),
+      stackBefore: before,
+      stackAfter: snapshot(stack),
+    });
   });
 
   if (branches.length > 0) throw new ScriptError("unbalanced OP_IF / OP_ENDIF");
@@ -346,18 +362,22 @@ export function executeScript(
       }
     }
 
-    throw new ScriptError(`${opcodeName(code)} is not implemented yet`);
+    throw new NotImplementedError(`${opcodeName(code)} is not implemented yet`);
   }
 }
 
 /** One stage of checking a spend: a script that was run, and what happened step by step. */
 export interface SpendPhase {
   name: string;
+  /** The script that was run, so a viewer can show it next to the steps. */
+  script: Uint8Array;
   steps: ScriptStep[];
 }
 
 export interface SpendTrace {
   valid: boolean;
+  /** True when `valid` is false only because the engine lacks a feature (e.g. Taproot), not because the spend is bad. */
+  unsupported?: boolean;
   error?: string;
   /** In order: scriptSig, scriptPubKey, then redeem / witness scripts if the spend has them. */
   phases: SpendPhase[];
@@ -395,7 +415,7 @@ export function verifySpend(tx: Transaction, inputIndex: number, prevOut: PrevOu
   let stack: Stack = [];
   const run = (name: string, script: Uint8Array, onStack: Stack, checker: SignatureChecker) => {
     const steps: ScriptStep[] = [];
-    trace.phases.push({ name, steps });
+    trace.phases.push({ name, script, steps });
     executeScript(script, onStack, checker, steps);
   };
   const requireTrue = (what: string) => {
@@ -450,6 +470,7 @@ export function verifySpend(tx: Transaction, inputIndex: number, prevOut: PrevOu
     trace.valid = true;
   } catch (e) {
     trace.error = e instanceof Error ? e.message : String(e);
+    trace.unsupported = e instanceof NotImplementedError;
   }
   trace.finalStack = snapshot(stack);
   return trace;
@@ -504,7 +525,7 @@ function verifyWitnessProgram(
   }
 
   if (version === 1 && program.length === 32) {
-    throw new ScriptError("Taproot (witness v1) spends are not supported yet");
+    throw new NotImplementedError("Taproot (witness v1) spends are not supported yet");
   }
 
   // Unknown future versions are deliberately unconstrained so they can be soft-forked in later.

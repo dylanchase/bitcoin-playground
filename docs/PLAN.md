@@ -24,10 +24,11 @@ Done and tested against real mainnet transactions (231 tests):
 - Signatures: legacy sighash, BIP143 sighash, ECDSA (curve math from `@noble/curves`)
 - Spends: `verifySpend` for P2PK, P2PKH, bare multisig, P2SH, P2WPKH, P2WSH and
   nested SegWit. Taproot reports "not supported yet".
-- App: a transaction decoder (fields view only)
-- Data: `ChainSource` interface and a read-only mempool.space client (unused by the UI so far)
+- App: a transaction decoder (fields view only) and the spend viewer (M1): pick a real
+  transaction, step through its scripts with the stack drawn before and after each step
+- Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: Taproot, timelocks (`CLTV`/`CSV`), blocks, addresses, the sandbox
+Not built: plain-English labels for whole transactions (M2), Taproot, timelocks (`CLTV`/`CSV`), blocks, addresses, the sandbox
 chain, any experiments, any plain-English explanations.
 
 ## Milestones
@@ -37,6 +38,11 @@ Order matters: the Explore side gives quick wins on real data and shakes out
 engine bugs *before* the sandbox builds on top of it.
 
 ### M1. Spend viewer (script stepper)
+
+*Status: built.* Verified live in the browser on P2PK, P2PKH, P2SH multisig, P2WPKH,
+P2WSH multisig and nested SegWit. Taproot shows a neutral "can't check yet" state;
+coinbase inputs explain that they spend nothing. mempool.space sends
+`access-control-allow-origin: *`, so browser requests work.
 
 Paste a txid, pick an input, step through its spend one opcode at a time with
 the stack drawn after each step. Phases (scriptSig, scriptPubKey, redeem
