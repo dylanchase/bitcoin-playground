@@ -14,7 +14,9 @@ import {
   merkleRootFromBranch,
   parseBlock,
   parseBlockHeader,
+  REGTEST_BITS,
   retargetBits,
+  serializeBlock,
   serializeBlockHeader,
   targetToBits,
 } from "./block";
@@ -297,6 +299,25 @@ describe("whole blocks", () => {
     const block = parseBlock(blocks[1]!.hex);
     const rebuilt = block.transactions.map((t) => bytesToHex(serializeTransaction(t))).join("");
     expect(blocks[1]!.hex.endsWith(rebuilt)).toBe(true);
+  });
+
+  it("serializes every real block back to its exact bytes", () => {
+    for (const fx of blocks) expect(bytesToHex(serializeBlock(parseBlock(fx.hex)))).toBe(fx.hex);
+  });
+
+  it("reads small heights written as OP_1..OP_16 (as Bitcoin Core writes them)", () => {
+    const base = parseBlock(blocks[0]!.hex).transactions[0]!;
+    const at = (script: number[]) => coinbaseHeight({ ...base, inputs: [{ ...base.inputs[0]!, scriptSig: Uint8Array.from(script) }] });
+    expect(at([0x51, 0x01, 0xaa])).toBe(1);
+    expect(at([0x60, 0x01, 0xaa])).toBe(16);
+    expect(at([0x01, 0x11, 0x01, 0xaa])).toBe(17);
+  });
+
+  it("accepts a regtest-difficulty header only when told the chain's limit", () => {
+    const { header } = parseBlockHeader(blocks[0]!.hex.slice(0, 160));
+    const easy = { ...header, bits: REGTEST_BITS };
+    expect(checkProofOfWork(easy).ok).toBe(false); // mainnet's limit forbids a target this easy
+    expect(checkProofOfWork(easy, REGTEST_BITS).target).toBe(bitsToTarget(REGTEST_BITS));
   });
 
   it("rejects leftover bytes", () => {

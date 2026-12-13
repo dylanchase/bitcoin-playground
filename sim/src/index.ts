@@ -6,12 +6,17 @@
  *
  *   - keys and signing: named test keys, signatures (here)
  *   - the script lab: run any script against a pretend transaction (here)
- *   - mempool, miner, wallets: planned for milestone M4
+ *   - the sandbox chain: UTXO set, mempool, miner and block validation (chain.ts)
+ *   - wallets: coin selection, change, fees and signing (wallet.ts)
  */
-export { signLegacyInput } from "./sign";
+export { p2pkhScript, p2wpkhScript, signLegacyInput, signP2wpkhInput } from "./sign";
 export { isTestKeyName, TEST_KEY_NAMES, testKey } from "./testKeys";
 export type { TestKey, TestKeyName } from "./testKeys";
 export { runLab } from "./lab";
 export type { LabInput, LabResult } from "./lab";
 export { PRESETS } from "./labPresets";
 export type { Expectation, LabPreset, LabTweak } from "./labPresets";
+export { COINBASE_MATURITY, dustLimit, MAX_BLOCK_WEIGHT, MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
+export type { BlockVerdict, ChainOptions, MempoolEntry, RejectCode, SandboxBlock, Utxo, Verdict } from "./chain";
+export { buildPayment, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
+export type { Balance, Payment, PaymentRequest, Wallet, WalletKind } from "./wallet";

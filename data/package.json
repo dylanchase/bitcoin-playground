@@ -14,6 +14,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@playground/engine": "*"
+    "@playground/engine": "*",
+    "@playground/sim": "*"
   }
 }

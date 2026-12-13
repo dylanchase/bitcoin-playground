@@ -4,18 +4,47 @@ import { blockHash, difficulty } from "@playground/engine";
 import { BlockPage, type BlockTarget } from "./BlockPage";
 import { formatBig, formatBytes, timeAgo } from "./format";
 import { HashDisplay } from "./HashDisplay";
-import { source } from "./source";
+import type { ChainSource } from "@playground/data";
+import { source as publicSource } from "./source";
 import { ViewToggle, type ViewMode } from "./ViewToggle";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function BlockExplorer({ mode, setMode, onDecode }: { mode: ViewMode; setMode: (m: ViewMode) => void; onDecode: (txid: string) => void }) {
+export function BlockExplorer({
+  mode,
+  setMode,
+  onDecode,
+  source = publicSource,
+  powLimitBits,
+  refreshKey,
+}: {
+  mode: ViewMode;
+  setMode: (m: ViewMode) => void;
+  onDecode: (txid: string) => void;
+  /** Which chain to show. The public one by default; the sandbox passes its own. */
+  source?: ChainSource;
+  /** The easiest difficulty target this chain allows. Only a test chain needs to say. */
+  powLimitBits?: number;
+  /** Changes when the chain does, so the list reloads. */
+  refreshKey?: number;
+}) {
   const [recent, setRecent] = useState<BlockSummary[] | null>(null);
   const [tip, setTip] = useState<number | null>(null);
   const [target, setTarget] = useState<BlockTarget | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  /** Reloads the list without blanking it, for when the chain changed underneath. */
+  async function refreshQuietly() {
+    try {
+      const list = await fetchRecentBlocks(source, 10);
+      setRecent(list);
+      setTip(list[0]?.height ?? null);
+    } catch {
+      /* the next refresh will try again */
+    }
+  }
 
   async function refresh() {
     setError("");
@@ -30,8 +59,13 @@ export function BlockExplorer({ mode, setMode, onDecode }: { mode: ViewMode; set
   }
 
   useEffect(() => {
+    setTarget(null);
     void refresh();
-  }, []);
+  }, [source]);
+
+  useEffect(() => {
+    if (refreshKey !== undefined) void refreshQuietly();
+  }, [refreshKey]);
 
   /** Opens a block by hash, or by height (which needs one lookup to find the hash). */
   async function open(t: { hash?: string; height?: number }) {
@@ -73,7 +107,7 @@ export function BlockExplorer({ mode, setMode, onDecode }: { mode: ViewMode; set
       >
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="A block height, or a block hash" spellCheck={false} aria-label="Block height or hash" />
         <button type="submit" disabled={busy}>Open</button>
-        <button type="button" onClick={() => void open({ height: 0 })}>The first block ever</button>
+        <button type="button" onClick={() => void open({ height: 0 })}>{source === publicSource ? "The first block ever" : "The first block"}</button>
         {target && <button type="button" onClick={() => setTarget(null)}>Back to the list</button>}
       </form>
       {error && <p className="error">{error}</p>}
@@ -81,7 +115,7 @@ export function BlockExplorer({ mode, setMode, onDecode }: { mode: ViewMode; set
       {target ? (
         <>
           <ViewToggle mode={mode} onChange={setMode} />
-          <BlockPage target={target} tip={tip} mode={mode} onOpen={(t) => void open(t)} onDecode={onDecode} />
+          <BlockPage source={source} powLimitBits={powLimitBits} target={target} tip={tip} mode={mode} onOpen={(t) => void open(t)} onDecode={onDecode} />
         </>
       ) : (
         <>
@@ -94,7 +128,7 @@ export function BlockExplorer({ mode, setMode, onDecode }: { mode: ViewMode; set
             <button key={b.hash} className="card block-row" onClick={() => setTarget({ hash: b.hash, height: b.height })}>
               <span className="block-height">#{b.height.toLocaleString("en-US")}</span>
               <span className="block-meta">
-                {timeAgo(b.header.time)} · {b.stats.txCount.toLocaleString("en-US")} transactions · {formatBytes(b.stats.size)} · difficulty {formatBig(difficulty(b.header.bits))}
+                {timeAgo(b.header.time)} · {b.stats.txCount.toLocaleString("en-US")} transaction{b.stats.txCount === 1 ? "" : "s"} · {formatBytes(b.stats.size)} · difficulty {formatBig(difficulty(b.header.bits))}
               </span>
               <HashDisplay hash={blockHash(b.header)} />
             </button>

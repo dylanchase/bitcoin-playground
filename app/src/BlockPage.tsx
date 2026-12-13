@@ -15,7 +15,7 @@ import { BLOCK_GLOSSARY, describeVersion, HEADER_SPAN_TEXT } from "./content/blo
 import { formatBig, formatBtc, formatBytes, formatPower, formatTime, shortHex, timeAgo } from "./format";
 import { HashDisplay } from "./HashDisplay";
 import { MerklePanel } from "./MerklePanel";
-import { source } from "./source";
+import type { ChainSource } from "@playground/data";
 import type { ViewMode } from "./ViewToggle";
 
 export interface BlockTarget {
@@ -25,6 +25,8 @@ export interface BlockTarget {
 }
 
 interface Props {
+  source: ChainSource;
+  powLimitBits?: number;
   target: BlockTarget;
   tip: number | null;
   mode: ViewMode;
@@ -43,7 +45,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
 
 export function BlockPage(props: Props) {
-  const { target, tip, mode, onOpen, onDecode } = props;
+  const { source, powLimitBits, target, tip, mode, onOpen, onDecode } = props;
   const [data, setData] = useState<HeaderData | null>(null);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState<LoadedBlock | null>(null);
@@ -69,13 +71,13 @@ export function BlockPage(props: Props) {
     return () => {
       cancelled = true;
     };
-  }, [target.hash]);
+  }, [target.hash, source]);
 
   async function verify() {
     setVerifying(true);
     setVerifyError("");
     try {
-      setLoaded(await fetchAndCheckBlock(source, target.hash, target.height ?? undefined));
+      setLoaded(await fetchAndCheckBlock(source, target.hash, target.height ?? undefined, { powLimitBits }));
     } catch (e) {
       setVerifyError(message(e));
     } finally {
@@ -87,7 +89,7 @@ export function BlockPage(props: Props) {
   if (!data) return <p>Loading the block header…</p>;
 
   const { header, stats } = data;
-  const pow = checkProofOfWork(header);
+  const pow = checkProofOfWork(header, powLimitBits);
   const diff = difficulty(header.bits);
   const hashMatches = pow.hash === target.hash;
   const confirmations = target.height !== null && tip !== null ? tip - target.height + 1 : null;

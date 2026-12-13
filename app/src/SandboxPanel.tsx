@@ -1,0 +1,222 @@
+import { useCallback, useState, useSyncExternalStore } from "react";
+import {
+  buildPayment,
+  createWallet,
+  spendableCoins,
+  WalletError,
+  walletBalance,
+  type Payment,
+  type SandboxChain,
+  type Wallet,
+} from "@playground/sim";
+import { bytesToHex as hex, txid as txidOf } from "@playground/engine";
+import { DOUBLE_SPEND_HELP, FEE_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import { formatBtc, shortHex } from "./format";
+
+export const SANDBOX_WALLETS: Wallet[] = (["alice", "bob", "carol"] as const).map((n) => createWallet(n));
+const byName = (name: string) => SANDBOX_WALLETS.find((w) => w.name === name)!;
+
+/** Redraws the component whenever the chain changes. */
+export function useChain(chain: SandboxChain): number {
+  const subscribe = useCallback((fn: () => void) => chain.subscribe(fn), [chain]);
+  return useSyncExternalStore(subscribe, () => chain.version);
+}
+
+/** "1.5" or "0.00012" to satoshis, exactly. */
+function parseBtc(text: string): bigint {
+  const clean = text.trim();
+  if (!/^\d*\.?\d{0,8}$/.test(clean) || clean === "" || clean === ".") throw new WalletError("Enter an amount in bitcoin, like 1.5 or 0.001 (up to 8 decimal places).");
+  const [whole = "0", frac = ""] = clean.split(".");
+  return BigInt(whole || "0") * 100_000_000n + BigInt(frac.padEnd(8, "0"));
+}
+
+type Outcome =
+  | { kind: "sent"; payment: Payment; txid: string }
+  | { kind: "rejected"; reason: string; what: string }
+  | { kind: "error"; message: string };
+
+export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain; onReset: () => void; onDecode: (txid: string) => void }) {
+  useChain(chain);
+  const [miner, setMiner] = useState("alice");
+  const [from, setFrom] = useState("alice");
+  const [to, setTo] = useState("bob");
+  const [custom, setCustom] = useState("");
+  const [amount, setAmount] = useState("1");
+  const [feeRate, setFeeRate] = useState("2");
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [last, setLast] = useState<Payment | null>(null);
+
+  const mine = (wallet: Wallet, n: number) => {
+    chain.mine(wallet.script, n);
+    setOutcome(null);
+  };
+
+  function send() {
+    setOutcome(null);
+    try {
+      const wallet = byName(from);
+      const payment = buildPayment(chain, wallet, {
+        to: to === "custom" ? custom : byName(to).address,
+        amount: parseBtc(amount),
+        feeRate: Number(feeRate) || 0,
+      });
+      const verdict = chain.submitTransaction(payment.tx);
+      if (verdict.ok) {
+        setLast(payment);
+        setOutcome({ kind: "sent", payment, txid: verdict.txid });
+      } else setOutcome({ kind: "rejected", reason: verdict.reason, what: "The node refused the payment" });
+    } catch (e) {
+      setOutcome({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Spend the same coins a second time, to a different place, paying a higher fee. */
+  function doubleSpend() {
+    if (!last) return;
+    setOutcome(null);
+    try {
+      const wallet = byName(from);
+      const attempt = buildPayment(chain, wallet, {
+        to: wallet.address,
+        amount: 1_000_000n,
+        feeRate: Number(feeRate) * 5 || 10,
+        coins: last.inputs,
+      });
+      const verdict = chain.submitTransaction(attempt.tx);
+      setOutcome(
+        verdict.ok
+          ? { kind: "sent", payment: attempt, txid: verdict.txid }
+          : { kind: "rejected", reason: verdict.reason, what: "Double spend attempt refused" },
+      );
+    } catch (e) {
+      setOutcome({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  const pending = last && chain.mempool.has(txidOfPayment(last));
+  const mempool = [...chain.mempool.values()].sort((a, b) => b.feeRate - a.feeRate);
+  const nameOf = (script: Uint8Array) => SANDBOX_WALLETS.find((w) => hex(w.script) === hex(script))?.name;
+
+  return (
+    <section>
+      <h2>Your private chain</h2>
+      <p>{SANDBOX_INTRO}</p>
+      <details className="glossary">
+        <summary>How it works, in four steps</summary>
+        <dl>
+          {SANDBOX_STEPS.map((s) => (
+            <div key={s.title}>
+              <dt>{s.title}</dt>
+              <dd>{s.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+
+      <div className="row">
+        <strong>Block {chain.height.toLocaleString("en-US")}</strong>
+        <span className="small">{chain.mempool.size} waiting in the mempool</span>
+        <button onClick={onReset}>Start over</button>
+      </div>
+
+      <h3>Wallets</h3>
+      <div className="wallets">
+        {SANDBOX_WALLETS.map((w) => {
+          const b = walletBalance(chain, w);
+          return (
+            <div className="card" key={w.name}>
+              <div className="big">{w.name}</div>
+              <div className="big">{formatBtc(b.spendable)} BTC</div>
+              <div className="small">spendable</div>
+              {b.immature > 0n && <div className="small">+ {formatBtc(b.immature)} still maturing (mining rewards need 100 blocks)</div>}
+              {b.incoming > 0n && <div className="small incoming">+ {formatBtc(b.incoming)} incoming (not yet in a block)</div>}
+              {b.outgoing > 0n && <div className="small outgoing">− {formatBtc(b.outgoing)} being spent (not yet in a block)</div>}
+              <div className="small">{spendableCoins(chain, w).length} coin(s) to spend</div>
+              <code className="addr" title={w.address}>{shortHex(w.address, 12)}</code>
+            </div>
+          );
+        })}
+      </div>
+      <p className="small">These keys are public test keys: anyone can work out alice's private key. Never send real bitcoin to these addresses.</p>
+
+      <h3>Mine</h3>
+      <div className="row">
+        <label>
+          Pay the reward to{" "}
+          <select value={miner} onChange={(e) => setMiner(e.target.value)}>
+            {SANDBOX_WALLETS.map((w) => <option key={w.name}>{w.name}</option>)}
+          </select>
+        </label>
+        <button onClick={() => mine(byName(miner), 1)}>Mine a block</button>
+        <button onClick={() => mine(byName(miner), 10)}>Mine 10</button>
+        <button onClick={() => mine(byName("alice"), 101)}>Give alice spendable coins</button>
+      </div>
+
+      <h3>Send a payment</h3>
+      <div className="row">
+        <label>From <select value={from} onChange={(e) => setFrom(e.target.value)}>{SANDBOX_WALLETS.map((w) => <option key={w.name}>{w.name}</option>)}</select></label>
+        <label>To <select value={to} onChange={(e) => setTo(e.target.value)}>{SANDBOX_WALLETS.map((w) => <option key={w.name}>{w.name}</option>)}<option value="custom">an address…</option></select></label>
+        {to === "custom" && <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="bcrt1…" aria-label="Destination address" spellCheck={false} />}
+        <label>Amount <input className="narrow" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount in bitcoin" /> BTC</label>
+        <label>Fee <input className="narrow" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} aria-label="Fee rate in satoshis per virtual byte" /> sat/vB</label>
+        <button onClick={send}>Send</button>
+      </div>
+      <details className="glossary"><summary>What is a fee?</summary><p>{FEE_HELP}</p></details>
+
+      {outcome?.kind === "sent" && (
+        <div className="verdict ok">
+          <strong>Sent, and waiting in the mempool.</strong> {outcome.payment.inputs.length} coin{outcome.payment.inputs.length === 1 ? "" : "s"} in,{" "}
+          {outcome.payment.tx.outputs.length} output{outcome.payment.tx.outputs.length === 1 ? "" : "s"} out
+          {outcome.payment.changeIndex !== null ? " (one of them is your change)" : " (no change: what was left over became fee)"}. Fee:{" "}
+          {outcome.payment.fee.toLocaleString("en-US")} sat ({outcome.payment.feeRate.toFixed(1)} sat/vB). It is not confirmed until a block includes it.{" "}
+          <button onClick={() => onDecode(outcome.txid)}>Decode it</button>
+        </div>
+      )}
+      {outcome?.kind === "rejected" && (
+        <div className="verdict bad">
+          <strong>{outcome.what}.</strong> {outcome.reason}
+        </div>
+      )}
+      {outcome?.kind === "error" && (
+        <div className="verdict bad">
+          <strong>Could not build that payment.</strong> {outcome.message}
+        </div>
+      )}
+
+      <h3>Mempool</h3>
+      {mempool.length === 0 ? (
+        <p className="small">Empty. Send a payment and it will wait here until you mine a block.</p>
+      ) : (
+        <table className="spans">
+          <thead>
+            <tr><th>Transaction</th><th>From → to</th><th>Fee</th><th>Rate</th><th>Size</th><th /></tr>
+          </thead>
+          <tbody>
+            {mempool.map((e) => (
+              <tr key={e.txid}>
+                <td><code title={e.txid}>{shortHex(e.txid, 8)}</code></td>
+                <td>
+                  {e.tx.inputs.length} in → {e.tx.outputs.map((o) => `${formatBtc(o.value)} to ${nameOf(o.scriptPubKey) ?? "someone"}`).join(", ")}
+                </td>
+                <td>{e.fee.toLocaleString("en-US")} sat</td>
+                <td>{e.feeRate.toFixed(1)} sat/vB</td>
+                <td>{e.vsize} vB</td>
+                <td><button onClick={() => onDecode(e.txid)}>Decode</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {pending && (
+        <>
+          <h3>Try to cheat</h3>
+          <p>{DOUBLE_SPEND_HELP}</p>
+          <button onClick={doubleSpend}>Spend the same coins again, with a bigger fee</button>
+        </>
+      )}
+    </section>
+  );
+}
+
+const txidOfPayment = (p: Payment) => txidOf(p.tx);

@@ -1,0 +1,609 @@
+/**
+ * A private Bitcoin chain that lives in memory: the sandbox.
+ *
+ * It plays the role of a node on "regtest", the test network where mining is instant. The consensus rules
+ * (script checking, merkle roots, the subsidy, the witness commitment) come from `engine`, the same code that
+ * checks real mainnet blocks in the explorer. What this file adds is what a node does around them:
+ *
+ *   - keeps the set of unspent outputs (UTXOs): every coin that exists and has not been spent
+ *   - keeps a mempool: valid transactions waiting for a block
+ *   - applies "policy": rules a node enforces on what it will relay, which are stricter than consensus
+ *   - assembles blocks from the mempool by fee rate, and mines them
+ *   - validates every block before connecting it, including ones we mined ourselves
+ */
+import {
+  analyzeBlock,
+  bitsToTarget,
+  blockHash,
+  blockSubsidy,
+  bytesToHex,
+  concatBytes,
+  encodeScriptNum,
+  hashAsNumber,
+  hexToBytes,
+  isCoinbase,
+  merkleRoot,
+  parseBlock,
+  parseTransaction,
+  REGTEST_BITS,
+  reverseBytes,
+  serializeBlock,
+  serializeTransaction,
+  sha256d,
+  transactionSize,
+  txid as txidOf,
+  verifySpend,
+  wtxid as wtxidOf,
+  type Block,
+  type BlockHeader,
+  type PrevOutput,
+  type Transaction,
+} from "@playground/engine";
+
+// ---------------------------------------------------------------------------------- types
+
+export interface Utxo {
+  txid: string;
+  vout: number;
+  value: bigint;
+  scriptPubKey: Uint8Array;
+  /** Height of the block that created it (or the next block's height, for an unconfirmed output). */
+  height: number;
+  coinbase: boolean;
+  confirmed: boolean;
+}
+
+export interface MempoolEntry {
+  tx: Transaction;
+  txid: string;
+  fee: bigint;
+  vsize: number;
+  weight: number;
+  /** Satoshis per virtual byte. */
+  feeRate: number;
+  /** Unix seconds when it arrived. */
+  time: number;
+  /** Other mempool transactions it spends from. */
+  parents: string[];
+}
+
+export interface SandboxBlock {
+  height: number;
+  hash: string;
+  block: Block;
+  /** Fees paid by the block's transactions. */
+  fees: bigint;
+  /** Total of the coinbase outputs. */
+  coinbaseValue: bigint;
+}
+
+export type RejectCode =
+  | "already-known"
+  | "bad-structure"
+  | "coinbase"
+  | "duplicate-inputs"
+  | "missing-inputs"
+  | "double-spend"
+  | "immature-coinbase"
+  | "bad-script"
+  | "outputs-exceed-inputs"
+  | "value-out-of-range"
+  | "non-final"
+  | "non-standard"
+  | "dust"
+  | "fee-too-low"
+  | "too-big"
+  | "bad-block";
+
+export type Verdict =
+  | { ok: true; txid: string; fee: bigint; feeRate: number }
+  | { ok: false; code: RejectCode; reason: string };
+
+export type BlockVerdict = { ok: true; block: SandboxBlock } | { ok: false; reason: string };
+
+export interface ChainOptions {
+  /** Clock in unix seconds. Pass a fixed one for reproducible blocks. */
+  now?: () => number;
+  /** Blocks before a coinbase can be spent. 100 on every real network. */
+  coinbaseMaturity?: number;
+}
+
+// ----------------------------------------------------------------------------- constants
+
+export const COINBASE_MATURITY = 100;
+export const MAX_BLOCK_WEIGHT = 4_000_000;
+export const MAX_MONEY = 2_100_000_000_000_000n;
+/** A node will not relay a transaction paying less than this many satoshis per virtual byte. */
+export const MIN_RELAY_FEE_RATE = 1;
+const MAX_STANDARD_TX_WEIGHT = 400_000;
+const COINBASE_RESERVED_WEIGHT = 8_000;
+const MEDIAN_TIME_SPAN = 11;
+const LOCKTIME_THRESHOLD = 500_000_000;
+
+const key = (txid: string, vout: number) => `${txid}:${vout}`;
+const isUnspendable = (script: Uint8Array) => script[0] === 0x6a; // OP_RETURN
+
+/** The smallest amount a node will relay for an output of this kind. Smaller ones cost more to spend than they are worth. */
+export function dustLimit(script: Uint8Array): bigint {
+  const isSegwit = script.length >= 4 && script[0] === 0x00 && (script[1] === 0x14 || script[1] === 0x20);
+  return isSegwit ? 294n : 546n;
+}
+
+/** A readable reference to an output, for error messages. */
+const short = (id: string) => `${id.slice(0, 8)}…`;
+const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
+
+// ------------------------------------------------------------------------------- the chain
+
+export class SandboxChain {
+  readonly blocks: SandboxBlock[] = [];
+  readonly mempool = new Map<string, MempoolEntry>();
+  /** Bumps on every change, so a UI knows when to redraw. */
+  version = 0;
+
+  private readonly utxos = new Map<string, Utxo>();
+  private readonly byHash = new Map<string, SandboxBlock>();
+  /** Every transaction we know of, confirmed or not, by id. */
+  private readonly txs = new Map<string, { tx: Transaction; height: number | null }>();
+  private readonly listeners = new Set<() => void>();
+  private readonly now: () => number;
+  readonly coinbaseMaturity: number;
+  readonly bits = REGTEST_BITS;
+
+  constructor(options: ChainOptions = {}) {
+    this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
+    this.coinbaseMaturity = options.coinbaseMaturity ?? COINBASE_MATURITY;
+    // The first block pays its 50 coins to an unspendable output, as the real genesis block does.
+    const message = new TextEncoder().encode("Bitcoin Playground sandbox");
+    const burn = concatBytes(Uint8Array.of(0x6a, message.length), message);
+    const built = this.assemble(burn, []);
+    const verdict = this.connect(built);
+    if (!verdict.ok) throw new Error(`the genesis block was rejected: ${verdict.reason}`);
+  }
+
+  // --------------------------------------------------------------------------- reading
+
+  get tip(): SandboxBlock {
+    return this.blocks[this.blocks.length - 1]!;
+  }
+
+  get height(): number {
+    return this.blocks.length - 1;
+  }
+
+  /** The height the next block will have. */
+  get nextHeight(): number {
+    return this.blocks.length;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private changed() {
+    this.version++;
+    for (const fn of this.listeners) fn();
+  }
+
+  getBlock(heightOrHash: number | string): SandboxBlock | undefined {
+    return typeof heightOrHash === "number" ? this.blocks[heightOrHash] : this.byHash.get(heightOrHash);
+  }
+
+  /** A transaction by id, from a block or the mempool. `height` is null while it is unconfirmed. */
+  getTransaction(txid: string): { tx: Transaction; height: number | null } | undefined {
+    return this.txs.get(txid);
+  }
+
+  /** A coin that can be spent right now: confirmed, or created by a transaction waiting in the mempool. */
+  getCoin(txid: string, vout: number): Utxo | undefined {
+    const confirmed = this.utxos.get(key(txid, vout));
+    if (confirmed) return confirmed;
+    const entry = this.mempool.get(txid);
+    const out = entry?.tx.outputs[vout];
+    if (!entry || !out || isUnspendable(out.scriptPubKey)) return undefined;
+    if (this.mempoolSpender(txid, vout)) return undefined;
+    return { txid, vout, value: out.value, scriptPubKey: out.scriptPubKey, height: this.nextHeight, coinbase: false, confirmed: false };
+  }
+
+  /** The confirmed unspent outputs locked by this script. */
+  confirmedCoins(script: Uint8Array): Utxo[] {
+    const hex = bytesToHex(script);
+    return [...this.utxos.values()].filter((u) => bytesToHex(u.scriptPubKey) === hex);
+  }
+
+  /** Unconfirmed outputs to this script, created by mempool transactions and not yet spent. */
+  pendingCoins(script: Uint8Array): Utxo[] {
+    const hex = bytesToHex(script);
+    const found: Utxo[] = [];
+    for (const entry of this.mempool.values()) {
+      entry.tx.outputs.forEach((o, vout) => {
+        if (bytesToHex(o.scriptPubKey) !== hex) return;
+        const coin = this.getCoin(entry.txid, vout);
+        if (coin) found.push(coin);
+      });
+    }
+    return found;
+  }
+
+  /** Which mempool transaction is already spending this output, if any. */
+  mempoolSpender(txid: string, vout: number): MempoolEntry | undefined {
+    for (const entry of this.mempool.values()) {
+      if (entry.tx.inputs.some((i) => i.prevTxid === txid && i.vout === vout)) return entry;
+    }
+    return undefined;
+  }
+
+  /** Can a coin be spent in the next block? Coinbase coins must wait for `coinbaseMaturity` more blocks. */
+  isMature(coin: Utxo): boolean {
+    return !coin.coinbase || this.nextHeight - coin.height >= this.coinbaseMaturity;
+  }
+
+  /** Every unspent output, confirmed. For display and tests. */
+  allCoins(): Utxo[] {
+    return [...this.utxos.values()];
+  }
+
+  /** Median of the last 11 block times: a block's time must be later than this, and time locks are measured against it. */
+  medianTimePast(): number {
+    const times = this.blocks.slice(-MEDIAN_TIME_SPAN).map((b) => b.block.header.time).sort((a, b) => a - b);
+    return times[Math.floor(times.length / 2)] ?? 0;
+  }
+
+  // ----------------------------------------------------------------------- transactions
+
+  /**
+   * Offers a transaction to the mempool, the way a node does on receiving one. It is checked against the
+   * consensus rules (so it could be mined) and against policy (so it is worth relaying). Pass hex or a parsed one.
+   */
+  submitTransaction(input: Transaction | string): Verdict {
+    let tx: Transaction;
+    try {
+      tx = typeof input === "string" ? parseTransaction(input.trim()) : input;
+    } catch (e) {
+      return { ok: false, code: "bad-structure", reason: `That is not a transaction: ${e instanceof Error ? e.message : e}` };
+    }
+    const id = txidOf(tx);
+    if (this.mempool.has(id) || this.txs.get(id)?.height != null) {
+      return { ok: false, code: "already-known", reason: "This transaction is already known to the network." };
+    }
+
+    // Conflicts: a coin can be spent only once. First to arrive wins (replacement is the BIP125 experiment).
+    for (const [n, input] of tx.inputs.entries()) {
+      const other = this.mempoolSpender(input.prevTxid, input.vout);
+      if (other) {
+        return {
+          ok: false,
+          code: "double-spend",
+          reason: `Input ${n} spends ${short(input.prevTxid)}:${input.vout}, which pending transaction ${short(other.txid)} is already spending. A coin can be spent only once, and the first transaction to arrive wins.`,
+        };
+      }
+    }
+
+    const coins = (k: string): Utxo | undefined => {
+      const [txid, vout] = [k.slice(0, 64), Number(k.slice(65))];
+      return this.getCoin(txid, vout);
+    };
+    const checked = this.validate(tx, coins, this.nextHeight, this.medianTimePast());
+    if (!checked.ok) return checked;
+    const { fee } = checked;
+
+    // Policy: stricter than consensus.
+    const size = transactionSize(tx);
+    if (size.weight > MAX_STANDARD_TX_WEIGHT) {
+      return { ok: false, code: "too-big", reason: `The transaction weighs ${size.weight.toLocaleString("en-US")} units, over the ${MAX_STANDARD_TX_WEIGHT.toLocaleString("en-US")} nodes will relay.` };
+    }
+    if (tx.version < 1 || tx.version > 2) {
+      return { ok: false, code: "non-standard", reason: `Nodes only relay transaction versions 1 and 2, not ${tx.version}.` };
+    }
+    for (const [n, out] of tx.outputs.entries()) {
+      if (!isUnspendable(out.scriptPubKey) && out.value < dustLimit(out.scriptPubKey)) {
+        return { ok: false, code: "dust", reason: `Output ${n} is only ${sats(out.value)}. Below ${sats(dustLimit(out.scriptPubKey))} an output costs more in fees to spend than it is worth, so nodes will not relay it ("dust").` };
+      }
+    }
+    const feeRate = Number(fee) / size.vsize;
+    if (feeRate < MIN_RELAY_FEE_RATE) {
+      return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). Nodes require at least ${MIN_RELAY_FEE_RATE} sat/vB, or ${sats(BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize)))} for this one.` };
+    }
+
+    const parents = [...new Set(tx.inputs.map((i) => i.prevTxid).filter((p) => this.mempool.has(p)))];
+    this.mempool.set(id, { tx, txid: id, fee, vsize: size.vsize, weight: size.weight, feeRate, time: this.now(), parents });
+    this.txs.set(id, { tx, height: null });
+    this.changed();
+    return { ok: true, txid: id, fee, feeRate };
+  }
+
+  /**
+   * The consensus rules for one transaction, given a way to look up the coins it spends.
+   * Used for the mempool and, with the block's own coins, for every transaction in a block.
+   */
+  private validate(
+    tx: Transaction,
+    coinOf: (key: string) => Utxo | undefined,
+    height: number,
+    medianTime: number,
+  ): { ok: true; fee: bigint } | { ok: false; code: RejectCode; reason: string } {
+    const fail = (code: RejectCode, reason: string) => ({ ok: false as const, code, reason });
+    if (tx.inputs.length === 0) return fail("bad-structure", "A transaction needs at least one input.");
+    if (tx.outputs.length === 0) return fail("bad-structure", "A transaction needs at least one output.");
+    if (isCoinbase(tx)) return fail("coinbase", "A coinbase transaction can only be the first transaction of a block.");
+
+    const seen = new Set<string>();
+    for (const input of tx.inputs) {
+      const k = key(input.prevTxid, input.vout);
+      if (seen.has(k)) return fail("duplicate-inputs", `The same coin ${short(input.prevTxid)}:${input.vout} is spent twice inside this one transaction.`);
+      seen.add(k);
+    }
+
+    let totalOut = 0n;
+    for (const [n, out] of tx.outputs.entries()) {
+      if (out.value < 0n || out.value > MAX_MONEY) return fail("value-out-of-range", `Output ${n} has an impossible amount.`);
+      totalOut += out.value;
+    }
+    if (totalOut > MAX_MONEY) return fail("value-out-of-range", "The outputs add up to more than there will ever be.");
+
+    const prevouts: PrevOutput[] = [];
+    let totalIn = 0n;
+    for (const [n, input] of tx.inputs.entries()) {
+      const coin = coinOf(key(input.prevTxid, input.vout));
+      if (!coin) {
+        return fail("missing-inputs", `Input ${n} spends ${short(input.prevTxid)}:${input.vout}, which does not exist or has already been spent.`);
+      }
+      if (coin.coinbase && height - coin.height < this.coinbaseMaturity) {
+        const left = this.coinbaseMaturity - (height - coin.height);
+        return fail("immature-coinbase", `Input ${n} spends newly mined coins. Mining rewards cannot be spent until ${this.coinbaseMaturity} blocks have been built on top of them; this one needs ${left} more.`);
+      }
+      prevouts.push({ scriptPubKey: coin.scriptPubKey, value: coin.value });
+      totalIn += coin.value;
+    }
+    if (totalIn < totalOut) {
+      return fail("outputs-exceed-inputs", `The inputs bring in ${sats(totalIn)} but the outputs take out ${sats(totalOut)}. Bitcoin cannot create coins outside of a block reward.`);
+    }
+
+    // Finality: a transaction with a lock time cannot be mined before it.
+    const locked = tx.inputs.some((i) => i.sequence !== 0xffffffff);
+    if (tx.lockTime !== 0 && locked) {
+      const limit = tx.lockTime < LOCKTIME_THRESHOLD ? height : medianTime;
+      if (tx.lockTime >= limit) {
+        return fail("non-final", tx.lockTime < LOCKTIME_THRESHOLD ? `The transaction is locked until block ${tx.lockTime}; the next block is ${height}.` : "The transaction is locked until a later time.");
+      }
+    }
+
+    for (let i = 0; i < tx.inputs.length; i++) {
+      const result = verifySpend(tx, i, prevouts[i]!, { trace: false, prevouts });
+      if (!result.valid) {
+        return fail("bad-script", `Input ${i} is not allowed to spend that coin: ${result.error ?? "its script failed"}.`);
+      }
+    }
+    return { ok: true, fee: totalIn - totalOut };
+  }
+
+  // ---------------------------------------------------------------------------- mining
+
+  /**
+   * Builds a block from the best mempool transactions and mines it, `count` times. The miner's reward
+   * (subsidy plus fees) is paid to `payTo`, a locking script. Returns the blocks added.
+   */
+  mine(payTo: Uint8Array, count = 1): SandboxBlock[] {
+    const added: SandboxBlock[] = [];
+    for (let n = 0; n < count; n++) {
+      const verdict = this.connect(this.assemble(payTo, this.selectTransactions()));
+      if (!verdict.ok) throw new Error(`our own block was rejected: ${verdict.reason}`);
+      added.push(verdict.block);
+    }
+    return added;
+  }
+
+  /**
+   * Picks transactions for the next block, highest fee rate first. A transaction that spends another
+   * unconfirmed one must come after it, so those wait until their parent is in.
+   */
+  selectTransactions(): Transaction[] {
+    const budget = MAX_BLOCK_WEIGHT - COINBASE_RESERVED_WEIGHT;
+    const ranked = [...this.mempool.values()].sort((a, b) => b.feeRate - a.feeRate || a.time - b.time);
+    const chosen: MempoolEntry[] = [];
+    const chosenIds = new Set<string>();
+    let weight = 0;
+    let progress = true;
+    while (progress) {
+      progress = false;
+      for (const entry of ranked) {
+        if (chosenIds.has(entry.txid)) continue;
+        if (!entry.parents.every((p) => chosenIds.has(p))) continue;
+        if (weight + entry.weight > budget) continue;
+        chosen.push(entry);
+        chosenIds.add(entry.txid);
+        weight += entry.weight;
+        progress = true;
+      }
+    }
+    return chosen.map((e) => e.tx);
+  }
+
+  /** Builds and mines (but does not connect) a block on top of the tip. */
+  private assemble(payTo: Uint8Array, transactions: Transaction[]): Block {
+    const height = this.nextHeight;
+    const fees = transactions.reduce((n, tx) => n + this.feeOf(tx), 0n);
+    const value = blockSubsidy(height) + fees;
+    const anyWitness = transactions.some((t) => t.inputs.some((i) => i.witness.length > 0));
+    const prev = height === 0 ? "00".repeat(32) : this.tip.hash;
+    const time = Math.max(this.now(), height === 0 ? 0 : this.medianTimePast() + 1);
+
+    for (let extraNonce = 0; ; extraNonce++) {
+      const outputs = [{ value, scriptPubKey: payTo }];
+      let reserved: Uint8Array | undefined;
+      if (anyWitness) {
+        reserved = new Uint8Array(32);
+        const witnessRoot = merkleRoot(["00".repeat(32), ...transactions.map(wtxidOf)]).root;
+        const commitment = sha256d(concatBytes(reverseBytes(hexToBytes(witnessRoot)), reserved));
+        outputs.push({ value: 0n, scriptPubKey: concatBytes(Uint8Array.of(0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed), commitment) });
+      }
+      const coinbase: Transaction = {
+        version: 2,
+        inputs: [
+          {
+            prevTxid: "00".repeat(32),
+            vout: 0xffffffff,
+            scriptSig: concatBytes(pushHeight(height), Uint8Array.of(4, extraNonce & 255, (extraNonce >> 8) & 255, (extraNonce >> 16) & 255, (extraNonce >>> 24) & 255)),
+            sequence: 0xffffffff,
+            witness: reserved ? [reserved] : [],
+          },
+        ],
+        outputs,
+        lockTime: 0,
+      };
+      const all = [coinbase, ...transactions];
+      const header: BlockHeader = {
+        version: 0x20000000,
+        prevBlockHash: prev,
+        merkleRoot: merkleRoot(all.map(txidOf)).root,
+        time,
+        bits: this.bits,
+        nonce: 0,
+      };
+      const target = bitsToTarget(this.bits)!;
+      // Mining: change the nonce until the hash is below the target. At regtest difficulty, about two tries.
+      for (let nonce = 0; nonce <= 0xffffffff; nonce++) {
+        header.nonce = nonce;
+        if (hashAsNumber(blockHash(header)) <= target) return { header, transactions: all };
+      }
+      // No nonce worked (not at this difficulty): change the coinbase so the merkle root changes, and go again.
+    }
+  }
+
+  private feeOf(tx: Transaction): bigint {
+    const known = this.mempool.get(txidOf(tx));
+    if (known) return known.fee;
+    // Not in the mempool (a block someone handed us): work it out from the outputs it spends.
+    const out = tx.outputs.reduce((n, o) => n + o.value, 0n);
+    const input = tx.inputs.reduce((n, i) => n + (this.txs.get(i.prevTxid)?.tx.outputs[i.vout]?.value ?? 0n), 0n);
+    return input - out;
+  }
+
+  // ------------------------------------------------------------------------- blocks
+
+  /** Validates a block someone else built and, if it is good, adds it to the chain. */
+  submitBlock(input: Block | Uint8Array | string): BlockVerdict {
+    return this.connect(input);
+  }
+
+  private connect(input: Block | Uint8Array | string): BlockVerdict {
+    const reject = (reason: string): BlockVerdict => ({ ok: false, reason });
+    let block: Block;
+    try {
+      block = typeof input === "string" || input instanceof Uint8Array ? parseBlockData(input) : input;
+    } catch (e) {
+      return reject(`That is not a block: ${e instanceof Error ? e.message : e}`);
+    }
+    const height = this.nextHeight;
+    const { header, transactions } = block;
+    const hash = blockHash(header);
+    if (this.byHash.has(hash)) return reject("This block is already part of the chain.");
+    const expectedPrev = height === 0 ? "00".repeat(32) : this.tip.hash;
+    if (header.prevBlockHash !== expectedPrev) {
+      return reject(`The block builds on ${short(header.prevBlockHash)}, not on the current tip ${short(expectedPrev)}.`);
+    }
+    if (header.bits !== this.bits) return reject("The block's difficulty is not the one this chain requires.");
+    if (height > 0 && header.time <= this.medianTimePast()) {
+      return reject("The block's time is not later than the median of the last 11 blocks.");
+    }
+
+    const analysis = analyzeBlock(block, height, { powLimitBits: REGTEST_BITS });
+    const failed = analysis.checks.find((c) => !c.ok);
+    if (failed) return reject(`${failed.name}: ${failed.detail}`);
+    if (analysis.weight > MAX_BLOCK_WEIGHT) return reject(`The block weighs ${analysis.weight.toLocaleString("en-US")} units, over the ${MAX_BLOCK_WEIGHT.toLocaleString("en-US")} limit.`);
+
+    // Replay the block's transactions on a copy of the coin set: a transaction may spend one made earlier in the same block.
+    const view = new Map(this.utxos);
+    const spent: string[] = [];
+    let fees = 0n;
+    const ids = new Set<string>();
+    for (const [n, tx] of transactions.slice(1).entries()) {
+      const id = txidOf(tx);
+      if (ids.has(id)) return reject(`Transaction ${n + 1} appears twice in the block.`);
+      ids.add(id);
+      const result = this.validate(tx, (k) => view.get(k), height, this.medianTimePast());
+      if (!result.ok) return reject(`Transaction ${n + 1} (${short(id)}) is invalid: ${result.reason}`);
+      fees += result.fee;
+      for (const input of tx.inputs) {
+        const k = key(input.prevTxid, input.vout);
+        view.delete(k);
+        spent.push(k);
+      }
+      addOutputs(view, tx, id, height, false);
+    }
+    const coinbase = transactions[0]!;
+    const coinbaseValue = coinbase.outputs.reduce((n, o) => n + o.value, 0n);
+    const allowed = blockSubsidy(height) + fees;
+    if (coinbaseValue > allowed) {
+      return reject(`The coinbase claims ${sats(coinbaseValue)} but the subsidy plus fees is only ${sats(allowed)}. A miner cannot pay themselves more than that.`);
+    }
+
+    // Accepted. Apply it.
+    addOutputs(view, coinbase, txidOf(coinbase), height, true);
+    this.utxos.clear();
+    for (const [k, v] of view) this.utxos.set(k, v.confirmed ? v : { ...v, confirmed: true });
+
+    const stored: SandboxBlock = { height, hash, block, fees, coinbaseValue };
+    this.blocks.push(stored);
+    this.byHash.set(hash, stored);
+    for (const tx of transactions) {
+      const id = txidOf(tx);
+      this.txs.set(id, { tx, height });
+      this.mempool.delete(id);
+    }
+    this.pruneMempool();
+    this.changed();
+    return { ok: true, block: stored };
+  }
+
+  /** After a block, drop mempool transactions that can no longer be mined, and any that depended on them. */
+  private pruneMempool() {
+    let removed = true;
+    while (removed) {
+      removed = false;
+      for (const entry of [...this.mempool.values()]) {
+        const ok = entry.tx.inputs.every((i) => this.utxos.has(key(i.prevTxid, i.vout)) || this.mempool.has(i.prevTxid));
+        if (!ok) {
+          this.mempool.delete(entry.txid);
+          this.txs.delete(entry.txid);
+          removed = true;
+        } else {
+          entry.parents = [...new Set(entry.tx.inputs.map((i) => i.prevTxid).filter((p) => this.mempool.has(p)))];
+        }
+      }
+    }
+  }
+
+  /** The block as raw bytes, like a node's `getblock` with verbosity 0. */
+  rawBlock(heightOrHash: number | string): Uint8Array | undefined {
+    const b = this.getBlock(heightOrHash);
+    return b && serializeBlock(b.block);
+  }
+
+  rawTransaction(txid: string): Uint8Array | undefined {
+    const found = this.txs.get(txid);
+    return found && serializeTransaction(found.tx);
+  }
+}
+
+// ---------------------------------------------------------------------------------- helpers
+
+function addOutputs(view: Map<string, Utxo>, tx: Transaction, id: string, height: number, coinbase: boolean) {
+  tx.outputs.forEach((o, vout) => {
+    if (isUnspendable(o.scriptPubKey)) return; // OP_RETURN outputs can never be spent, so they are not kept
+    view.set(key(id, vout), { txid: id, vout, value: o.value, scriptPubKey: o.scriptPubKey, height, coinbase, confirmed: true });
+  });
+}
+
+/** The height as a script number, which a coinbase must begin with (BIP34). Heights 1 to 16 use the one-byte OP_1..OP_16. */
+function pushHeight(height: number): Uint8Array {
+  if (height === 0) return Uint8Array.of(0x00);
+  if (height <= 16) return Uint8Array.of(0x50 + height);
+  const n = encodeScriptNum(height);
+  return concatBytes(Uint8Array.of(n.length), n);
+}
+
+function parseBlockData(data: Uint8Array | string): Block {
+  return parseBlock(typeof data === "string" ? data.trim() : data);
+}

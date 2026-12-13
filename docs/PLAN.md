@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (688 engine tests, 37 sim tests, 10 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (691 engine tests, 67 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -41,6 +41,13 @@ Done and tested against real mainnet transactions (688 engine tests, 37 sim test
   2016-block difficulty retarget. Checked against 8 real blocks (genesis to 2025) and 8
   real retarget periods. App: latest-blocks list, block page (Beginner/Detail/Raw header),
   "download and verify" in the browser, merkle tree and proof walk-through.
+- Sandbox chain (M4, `sim/src/chain.ts` and `wallet.ts`): an in-browser regtest chain with a UTXO set,
+  mempool, fee-rate block assembly, instant mining, and full validation of every block it connects
+  (the engine's block checks plus script checks on every input). Policy rules (minimum fee, dust,
+  standard size) are separate from consensus rules. Wallets pick coins, add change, settle the fee and
+  sign P2WPKH or P2PKH. Refusals come with readable reasons: double spend, immature coinbase, missing
+  inputs, bad signature, outputs over inputs, dust, low fee, non-final. Served through `ChainSource`, so the
+  block pages and transaction decoder show it unchanged. Not yet: reorgs, RBF, BIP68 relative locks.
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
   with real signatures from named test keys, step through. Nine presets, each with
   "try this" tweaks whose outcomes the tests pin down.
@@ -121,7 +128,7 @@ Do this before M4, since the sandbox will trust the engine.
   list the rest as known gaps.
 - **Done when:** the supported subset passes, and unsupported cases are listed in the repo.
 
-### M4. Sandbox chain (regtest in the browser)
+### M4. Sandbox chain (regtest in the browser) (built, P2WPKH/P2PKH wallets; multisig and Taproot builders still to come)
 
 A private chain per user. Keys and wallets, UTXOs, a mempool, "mine a block",
 instant free coins. Validated by the same engine as the explorer.

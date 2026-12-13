@@ -42,9 +42,14 @@ export interface LoadedBlock {
 }
 
 /** Downloads a whole block and checks it in the caller's own browser: merkle root, proof of work and so on. */
-export async function fetchAndCheckBlock(source: ChainSource, blockHash: string, height?: number): Promise<LoadedBlock> {
+export async function fetchAndCheckBlock(
+  source: ChainSource,
+  blockHash: string,
+  height?: number,
+  options: { powLimitBits?: number } = {},
+): Promise<LoadedBlock> {
   const block = parseBlock(await source.getBlockHex(blockHash));
-  const analysis = analyzeBlock(block, height);
+  const analysis = analyzeBlock(block, height, options);
   if (analysis.hash !== blockHash) {
     throw new Error(`The source sent a block that hashes to ${analysis.hash}, not the ${blockHash} that was asked for.`);
   }

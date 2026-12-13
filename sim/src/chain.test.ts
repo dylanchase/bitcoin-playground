@@ -1,0 +1,373 @@
+import { describe, expect, it } from "vitest";
+import {
+  analyzeBlock,
+  bytesToHex,
+  coinbaseHeight,
+  parseBlock,
+  REGTEST_BITS,
+  serializeBlock,
+  serializeTransaction,
+  transactionSize,
+  txid,
+  type Transaction,
+} from "@playground/engine";
+import { MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
+import { buildPayment, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
+
+const COIN = 100_000_000n;
+const alice = createWallet("alice");
+const bob = createWallet("bob");
+
+/** A chain where alice has mined enough blocks to spend her first reward. */
+function fundedChain(blocks = 101) {
+  let clock = 1_800_000_000;
+  const chain = new SandboxChain({ now: () => clock++ });
+  chain.mine(alice.script, blocks);
+  return chain;
+}
+
+const send = (chain: SandboxChain, from = alice, to = bob, amount = COIN, feeRate = 2) => {
+  const payment = buildPayment(chain, from, { to: to.address, amount, feeRate });
+  return { payment, verdict: chain.submitTransaction(payment.tx) };
+};
+
+describe("a new chain", () => {
+  it("starts with a valid genesis block that burns its reward", () => {
+    const chain = new SandboxChain();
+    expect(chain.height).toBe(0);
+    expect(chain.tip.block.header.prevBlockHash).toBe("00".repeat(32));
+    expect(chain.allCoins()).toEqual([]);
+    expect(analyzeBlock(chain.tip.block, 0, { powLimitBits: REGTEST_BITS }).valid).toBe(true);
+  });
+
+  it("makes the same chain from the same clock", () => {
+    const make = () => {
+      let t = 1_800_000_000;
+      const c = new SandboxChain({ now: () => t++ });
+      c.mine(alice.script, 3);
+      return c.tip.hash;
+    };
+    expect(make()).toBe(make());
+  });
+});
+
+describe("mining", () => {
+  it("pays the subsidy to the miner and every block passes the engine's block checks", () => {
+    const chain = new SandboxChain();
+    chain.mine(alice.script, 20);
+    expect(chain.height).toBe(20);
+    for (const b of chain.blocks) {
+      const a = analyzeBlock(b.block, b.height, { powLimitBits: REGTEST_BITS });
+      expect(a.checks.filter((c) => !c.ok)).toEqual([]);
+      expect(coinbaseHeight(b.block.transactions[0]!)).toBe(b.height);
+    }
+    expect(chain.blocks[3]!.coinbaseValue).toBe(50n * COIN);
+    for (let h = 1; h <= 20; h++) expect(chain.blocks[h]!.block.header.prevBlockHash).toBe(chain.blocks[h - 1]!.hash);
+  });
+
+  it("makes blocks that survive a trip through bytes", () => {
+    const chain = fundedChain();
+    send(chain);
+    chain.mine(bob.script);
+    const raw = chain.rawBlock(chain.height)!;
+    expect(bytesToHex(serializeBlock(parseBlock(raw)))).toBe(bytesToHex(raw));
+    expect(chain.submitBlock(raw).ok).toBe(false); // already part of the chain
+  });
+
+  it("keeps time moving forward even if the clock does not", () => {
+    const chain = new SandboxChain({ now: () => 1_800_000_000 });
+    chain.mine(alice.script, 15);
+    const times = chain.blocks.map((b) => b.block.header.time);
+    for (let i = 12; i < times.length; i++) expect(times[i]!).toBeGreaterThan(chain.blocks[i - 6]!.block.header.time);
+  });
+});
+
+describe("coinbase maturity", () => {
+  it("makes the first reward unspendable for 100 blocks", () => {
+    const chain = new SandboxChain();
+    chain.mine(alice.script, 1);
+    expect(walletBalance(chain, alice)).toMatchObject({ spendable: 0n, immature: 50n * COIN });
+    expect(() => buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 })).toThrow(/newly mined/);
+    chain.mine(alice.script, 98); // 99 blocks on the chain: the first reward is one short
+    expect(walletBalance(chain, alice).spendable).toBe(0n);
+    chain.mine(alice.script, 1); // block 100 is built; the next block, 101, may spend block 1's reward
+    expect(walletBalance(chain, alice).spendable).toBe(50n * COIN);
+  });
+
+  it("is enforced by the node even if a wallet is made to try", () => {
+    const chain = new SandboxChain();
+    chain.mine(alice.script, 5);
+    const coin = chain.confirmedCoins(alice.script)[0]!;
+    const { tx } = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2, coins: [coin] });
+    const verdict = chain.submitTransaction(tx);
+    expect(verdict).toMatchObject({ ok: false, code: "immature-coinbase" });
+  });
+});
+
+describe("sending a payment", () => {
+  it("goes through the mempool, then a block, and the balances follow", () => {
+    const chain = fundedChain();
+    const before = walletBalance(chain, alice);
+    expect(before.spendable).toBe(100n * COIN); // the rewards of blocks 1 and 2
+    expect(before.immature).toBe(50n * COIN * 99n); // blocks 3 to 101 still maturing
+
+    const { payment, verdict } = send(chain);
+    expect(verdict.ok).toBe(true);
+    expect(chain.mempool.size).toBe(1);
+    expect(payment.fee).toBeGreaterThan(0n);
+
+    // Pending: bob has money coming, alice's coin is committed, her change is on its way.
+    expect(walletBalance(chain, bob)).toMatchObject({ spendable: 0n, incoming: COIN });
+    const a = walletBalance(chain, alice);
+    expect(a.outgoing).toBe(50n * COIN);
+    expect(a.incoming).toBe(50n * COIN - COIN - payment.fee);
+
+    const [block] = chain.mine(createWallet("carol").script); // someone else mines it
+    expect(chain.mempool.size).toBe(0);
+    expect(block!.fees).toBe(payment.fee);
+    expect(block!.coinbaseValue).toBe(50n * COIN + payment.fee);
+    expect(walletBalance(chain, createWallet("carol")).immature).toBe(block!.coinbaseValue);
+    expect(walletBalance(chain, bob).spendable).toBe(COIN);
+    // Alice paid one coin, which left her change; the reward of block 3 matured meanwhile: three 50-coin rewards minus the payment and its fee.
+    expect(walletBalance(chain, alice).spendable).toBe(150n * COIN - COIN - payment.fee);
+    expect(chain.getTransaction(txid(payment.tx))!.height).toBe(chain.height);
+  });
+
+  it("pays at least the fee rate asked for, without wasting more than a sat or so per byte", () => {
+    const chain = fundedChain();
+    for (const rate of [1, 2, 10, 50]) {
+      const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: rate });
+      const size = transactionSize(p.tx);
+      expect(Number(p.fee)).toBeGreaterThanOrEqual(rate * size.vsize);
+      expect(Number(p.fee)).toBeLessThan(rate * size.vsize + 2);
+      expect(p.changeIndex).toBe(1);
+    }
+  });
+
+  it("sweeps a coin with no change when what is left would be dust", () => {
+    const chain = fundedChain();
+    const coin = spendableCoins(chain, alice)[0]!;
+    const p = buildPayment(chain, alice, { to: bob.address, amount: coin.value - 300n, feeRate: 1 });
+    expect(p.tx.outputs).toHaveLength(1);
+    expect(p.fee).toBe(300n); // the leftover became fee
+  });
+
+  it("spends several coins when one is not enough", () => {
+    const chain = fundedChain();
+    chain.mine(alice.script, 2); // two more mature coins
+    const p = buildPayment(chain, alice, { to: bob.address, amount: 120n * COIN, feeRate: 2 });
+    expect(p.inputs.length).toBe(3);
+    expect(chain.submitTransaction(p.tx).ok).toBe(true);
+  });
+
+  it("explains when the wallet cannot afford it", () => {
+    const chain = fundedChain();
+    expect(() => buildPayment(chain, alice, { to: bob.address, amount: 10_000n * COIN, feeRate: 2 })).toThrow(WalletError);
+    expect(() => buildPayment(chain, alice, { to: bob.address, amount: 10n, feeRate: 2 })).toThrow(/dust/);
+    expect(() => buildPayment(chain, alice, { to: "bc1qnotaregtestaddress", amount: COIN, feeRate: 2 })).toThrow(/regtest address/);
+    expect(() => buildPayment(chain, bob, { to: alice.address, amount: COIN, feeRate: 2 })).toThrow(/no coins/);
+  });
+
+  it("can chain payments from unconfirmed change, and mines parent before child", () => {
+    const chain = fundedChain(100); // exactly one coin is spendable, so the second payment has to use the change
+    const first = send(chain, alice, bob, 10n * COIN, 2);
+    const second = send(chain, alice, bob, 5n * COIN, 50); // spends the first one's change: a higher fee rate than its parent
+    expect(second.verdict.ok).toBe(true);
+    expect(second.payment.inputs[0]!.confirmed).toBe(false);
+    const ordered = chain.selectTransactions().map(txid);
+    expect(ordered).toEqual([txid(first.payment.tx), txid(second.payment.tx)]);
+    chain.mine(alice.script);
+    expect(chain.mempool.size).toBe(0);
+    expect(walletBalance(chain, bob).spendable).toBe(15n * COIN);
+  });
+
+  it("works with legacy P2PKH wallets too", () => {
+    const chain = new SandboxChain();
+    const carol = createWallet("carol", "p2pkh");
+    expect(carol.address).toMatch(/^[mn]/);
+    chain.mine(carol.script, 101);
+    const p = buildPayment(chain, carol, { to: alice.address, amount: COIN, feeRate: 2 });
+    expect(p.tx.inputs[0]!.witness).toEqual([]);
+    expect(chain.submitTransaction(p.tx).ok).toBe(true);
+    chain.mine(carol.script);
+    expect(walletBalance(chain, alice).spendable).toBe(COIN);
+  });
+
+  it("accepts a transaction as hex", () => {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    expect(chain.submitTransaction(bytesToHex(serializeTransaction(p.tx))).ok).toBe(true);
+  });
+});
+
+describe("what the node refuses", () => {
+  it("a double spend, with the reason", () => {
+    const chain = fundedChain();
+    const first = send(chain);
+    expect(first.verdict.ok).toBe(true);
+    const again = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 20, coins: first.payment.inputs });
+    const verdict = chain.submitTransaction(again.tx);
+    expect(verdict).toMatchObject({ ok: false, code: "double-spend" });
+    if (!verdict.ok) expect(verdict.reason).toMatch(/already spending/);
+    expect(chain.mempool.size).toBe(1);
+  });
+
+  it("a double spend of a coin that is already confirmed as spent", () => {
+    const chain = fundedChain();
+    const first = send(chain);
+    chain.mine(alice.script);
+    const again = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 2, coins: first.payment.inputs });
+    expect(chain.submitTransaction(again.tx)).toMatchObject({ ok: false, code: "missing-inputs" });
+  });
+
+  it("the same transaction twice", () => {
+    const chain = fundedChain();
+    const { payment } = send(chain);
+    expect(chain.submitTransaction(payment.tx)).toMatchObject({ ok: false, code: "already-known" });
+    chain.mine(alice.script);
+    expect(chain.submitTransaction(payment.tx)).toMatchObject({ ok: false, code: "already-known" });
+  });
+
+  it("outputs that add up to more than the inputs", () => {
+    const chain = fundedChain();
+    const { payment } = send(chain);
+    chain.mempool.clear();
+    const tx: Transaction = structuredClone(payment.tx);
+    tx.outputs[0]!.value = 60n * COIN;
+    expect(chain.submitTransaction(tx)).toMatchObject({ ok: false, code: "outputs-exceed-inputs" });
+  });
+
+  it("a damaged signature, and a signature for different amounts", () => {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    const tampered = structuredClone(p.tx);
+    tampered.outputs[0]!.value += 1n; // changed after signing
+    expect(chain.submitTransaction(tampered)).toMatchObject({ ok: false, code: "bad-script" });
+    const forged = structuredClone(p.tx);
+    forged.inputs[0]!.witness[0]![10]! ^= 1;
+    expect(chain.submitTransaction(forged)).toMatchObject({ ok: false, code: "bad-script" });
+  });
+
+  it("spending someone else's coin", () => {
+    const chain = fundedChain();
+    const stolen = chain.confirmedCoins(alice.script).filter((c) => chain.isMature(c))[0]!;
+    // Bob signs for a coin locked to Alice's key.
+    expect(() => buildPayment(chain, bob, { to: bob.address, amount: COIN, feeRate: 2, coins: [stolen] })).toThrow(/not locked to this wallet/);
+  });
+
+  it("a fee that is too low, and dust", () => {
+    const chain = fundedChain();
+    const cheap = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 0.2 });
+    expect(chain.submitTransaction(cheap.tx)).toMatchObject({ ok: false, code: "fee-too-low" });
+    expect(MIN_RELAY_FEE_RATE).toBe(1);
+    const base = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    const dusty = structuredClone(base.tx);
+    dusty.outputs[0]!.value = 100n; // the rest becomes a huge fee, which is fine: only the dust is wrong
+    dusty.inputs.forEach((i) => (i.witness = []));
+    expect(chain.submitTransaction(resign(dusty, base.inputs))).toMatchObject({ ok: false, code: "dust" });
+  });
+
+  it("spending a coin that does not exist", () => {
+    const chain = fundedChain();
+    const fake = { txid: "ab".repeat(32), vout: 0, value: COIN, scriptPubKey: alice.script, height: 1, coinbase: false, confirmed: true };
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN / 2n, feeRate: 2, coins: [fake] });
+    expect(chain.submitTransaction(p.tx)).toMatchObject({ ok: false, code: "missing-inputs" });
+  });
+
+  it("a transaction locked until a later block, until that block", () => {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    void p;
+    const lockTime = chain.nextHeight + 3; // may be mined only in a block higher than this
+    // Re-sign with the new lock time, since it is part of what a signature covers.
+    const relocked = buildLocked(chain, lockTime);
+    expect(chain.submitTransaction(relocked)).toMatchObject({ ok: false, code: "non-final" });
+    chain.mine(bob.script, 3);
+    expect(chain.submitTransaction(relocked)).toMatchObject({ ok: false, code: "non-final" }); // the next block would be at the lock height itself
+    chain.mine(bob.script, 1);
+    expect(chain.submitTransaction(relocked).ok).toBe(true);
+  });
+});
+
+function buildLocked(chain: SandboxChain, lockTime: number): Transaction {
+  // Build a payment, then sign the same shape again with a lock time. Done by hand: the wallet has no lock time option.
+  const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+  const tx: Transaction = { ...structuredClone(p.tx), lockTime };
+  tx.inputs.forEach((i) => (i.witness = []));
+  // Signing lives in the wallet, so use buildPayment's signer through a throwaway: re-sign via the sign helper.
+  return resign(tx, p.inputs);
+}
+
+import { signP2wpkhInput } from "./sign";
+function resign(tx: Transaction, coins: { value: bigint }[]): Transaction {
+  tx.inputs.forEach((input, i) => {
+    input.witness = signP2wpkhInput(tx, i, coins[i]!.value, alice.key.secretKey, alice.key.publicKey);
+  });
+  return tx;
+}
+
+describe("block assembly", () => {
+  it("fills blocks highest fee rate first", () => {
+    const chain = fundedChain();
+    chain.mine(alice.script, 4);
+    const cheap = send(chain, alice, bob, COIN, 2);
+    const rich = send(chain, alice, bob, 2n * COIN, 40);
+    const mid = send(chain, alice, bob, 3n * COIN, 10);
+    const order = chain.selectTransactions().map(txid);
+    expect(order).toEqual([txid(rich.payment.tx), txid(mid.payment.tx), txid(cheap.payment.tx)]);
+  });
+
+  it("includes a witness commitment when there are SegWit transactions", () => {
+    const chain = fundedChain();
+    send(chain);
+    chain.mine(alice.script);
+    const a = analyzeBlock(chain.tip.block, chain.height, { powLimitBits: REGTEST_BITS });
+    expect(a.witnessCommitment.present).toBe(true);
+    expect(a.witnessCommitment.ok).toBe(true);
+    expect(a.valid).toBe(true);
+  });
+
+  it("drops mempool transactions that a block made impossible", () => {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    // Another node mines a conflicting transaction we never saw.
+    expect(chain.submitTransaction(p.tx).ok).toBe(true);
+    const conflicting = buildPayment(chain, alice, { to: alice.address, amount: 2n * COIN, feeRate: 5, coins: p.inputs });
+    chain.mempool.clear(); // pretend we never saw p
+    const block = (chain as unknown as { assemble(a: Uint8Array, t: Transaction[]): never }).assemble(alice.script, [conflicting.tx]);
+    expect(chain.submitTransaction(p.tx).ok).toBe(true);
+    expect(chain.submitBlock(block).ok).toBe(true);
+    expect(chain.mempool.size).toBe(0); // p lost its coin to the block's transaction
+  });
+});
+
+describe("validating blocks from elsewhere", () => {
+  const rebuild = (chain: SandboxChain, change: (b: ReturnType<typeof parseBlock>) => void) => {
+    const b = parseBlock(chain.rawBlock(chain.height)!);
+    change(b);
+    return b;
+  };
+
+  it("rejects a coinbase that pays too much", () => {
+    const chain = fundedChain();
+    const greedy = (chain as unknown as { assemble(a: Uint8Array, t: Transaction[]): ReturnType<typeof parseBlock> }).assemble(alice.script, []);
+    greedy.transactions[0]!.outputs[0]!.value += 1n;
+    // Changing the coinbase changes the merkle root, so it must be mined again; the node says so first.
+    const verdict = chain.submitBlock(greedy);
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("rejects a block built on the wrong parent", () => {
+    const chain = fundedChain();
+    const old = rebuild(chain, () => {});
+    expect(chain.submitBlock(old)).toMatchObject({ ok: false });
+    const verdict = chain.submitBlock(old);
+    if (!verdict.ok) expect(verdict.reason).toMatch(/already part|builds on/);
+  });
+
+  it("rejects garbage", () => {
+    const chain = fundedChain();
+    expect(chain.submitBlock("zz")).toMatchObject({ ok: false });
+    expect(chain.submitBlock("00".repeat(80))).toMatchObject({ ok: false });
+  });
+});

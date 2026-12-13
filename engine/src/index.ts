@@ -91,8 +91,10 @@ export {
   parseBlockHeader,
   POW_LIMIT_BITS,
   readBlockHeader,
+  REGTEST_BITS,
   retargetBits,
   RETARGET_INTERVAL,
+  serializeBlock,
   serializeBlockHeader,
   targetToBits,
 } from "./block";

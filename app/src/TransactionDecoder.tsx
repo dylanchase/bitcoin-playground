@@ -7,7 +7,8 @@ import {
   type PrevOutput,
 } from "@playground/engine";
 import { DECODE_SAMPLES } from "./samples";
-import { source } from "./source";
+import type { ChainSource } from "@playground/data";
+import { source as publicSource } from "./source";
 import { TransactionView, type DecodedTransaction } from "./TransactionView";
 import { ViewToggle, type ViewMode } from "./ViewToggle";
 
@@ -18,11 +19,14 @@ export function TransactionDecoder({
   mode,
   setMode,
   request,
+  source = publicSource,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
   /** Ask the decoder to load a transaction (for example from a block page). A new `n` means a new request. */
   request?: { txid: string; n: number } | null;
+  /** Which chain to look transactions up on. The public one by default. */
+  source?: ChainSource;
 }) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
@@ -87,7 +91,7 @@ export function TransactionDecoder({
       </p>
 
       <div className="row">
-        {DECODE_SAMPLES.map((s) => (
+        {source === publicSource && DECODE_SAMPLES.map((s) => (
           <button
             key={s.txid}
             onClick={() => {

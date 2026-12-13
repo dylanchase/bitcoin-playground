@@ -18,6 +18,7 @@ import { decodeScriptNum, parseScript } from "./script";
 import {
   isCoinbase,
   readTransaction,
+  serializeTransaction,
   transactionSize,
   txid,
   wtxid,
@@ -82,6 +83,8 @@ export function blockHash(header: BlockHeader): string {
 
 /** The easiest target allowed on mainnet, and what difficulty 1 means. */
 export const POW_LIMIT_BITS = 0x1d00ffff;
+/** The easiest target on regtest, a private test chain: about one hash in two works. */
+export const REGTEST_BITS = 0x207fffff;
 const TARGET_TIMESPAN = 14 * 24 * 60 * 60; // two weeks: what 2016 blocks should take
 export const RETARGET_INTERVAL = 2016;
 
@@ -135,10 +138,10 @@ export interface ProofOfWork {
   expectedHashes: number;
 }
 
-export function checkProofOfWork(header: BlockHeader): ProofOfWork {
+export function checkProofOfWork(header: BlockHeader, powLimitBits: number = POW_LIMIT_BITS): ProofOfWork {
   const hash = blockHash(header);
   const target = bitsToTarget(header.bits);
-  const powLimit = bitsToTarget(POW_LIMIT_BITS)!;
+  const powLimit = bitsToTarget(powLimitBits)!;
   const valid = target !== null && target > 0n && target <= powLimit;
   const number = hashAsNumber(hash);
   return {
@@ -283,6 +286,13 @@ export function parseBlock(data: Uint8Array | string): Block {
   return { header, transactions };
 }
 
+/** Serializes a block: header, the number of transactions, then each transaction (with witnesses). */
+export function serializeBlock(block: Block): Uint8Array {
+  const w = new ByteWriter().writeBytes(serializeBlockHeader(block.header)).writeCompactSize(block.transactions.length);
+  for (const tx of block.transactions) w.writeBytes(serializeTransaction(tx));
+  return w.toBytes();
+}
+
 /** New coins a miner may create in a block at this height, in satoshis. It halves every 210,000 blocks. */
 export function blockSubsidy(height: number): bigint {
   const halvings = Math.floor(height / 210_000);
@@ -298,6 +308,8 @@ const WITNESS_COMMITMENT_TAG = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed]; // OP_RETUR
 export function coinbaseHeight(coinbase: Transaction): number | null {
   const script = coinbase.inputs[0]?.scriptSig;
   if (!script || script.length < 2) return null;
+  if (script[0] === 0x00) return 0; // OP_0
+  if (script[0]! >= 0x51 && script[0]! <= 0x60) return script[0]! - 0x50; // OP_1..OP_16, used for heights 1 to 16
   try {
     const first = parseScript(script.slice(0, 1 + Math.min(script[0]!, 5)))[0];
     if (!first?.data || first.data.length === 0 || first.data.length > 5) return null;
@@ -349,7 +361,7 @@ const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
  * (that needs the UTXO set), nor that `bits` is the right difficulty for this point in the chain
  * (that needs earlier headers: see `retargetBits`). Pass `height` if you know it, to check the subsidy.
  */
-export function analyzeBlock(block: Block, height?: number): BlockAnalysis {
+export function analyzeBlock(block: Block, height?: number, options: { powLimitBits?: number } = {}): BlockAnalysis {
   const { header, transactions } = block;
   const checks: BlockCheck[] = [];
   const txids = transactions.map(txid);
@@ -369,7 +381,7 @@ export function analyzeBlock(block: Block, height?: number): BlockAnalysis {
   });
 
   // 2. proof of work
-  const pow = checkProofOfWork(header);
+  const pow = checkProofOfWork(header, options.powLimitBits);
   checks.push({
     name: "Proof of work",
     ok: pow.ok,

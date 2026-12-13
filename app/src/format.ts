@@ -33,7 +33,7 @@ export function formatBytes(n: number): string {
 export function formatBig(n: number): string {
   const units: [number, string][] = [[1e18, "quintillion"], [1e15, "quadrillion"], [1e12, "trillion"], [1e9, "billion"], [1e6, "million"]];
   for (const [size, name] of units) if (n >= size) return `${(n / size).toFixed(2)} ${name}`;
-  return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return n < 1 ? n.toPrecision(2) : n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
 /** A hash as "1.2 × 10^23" for numbers too big to write out. */

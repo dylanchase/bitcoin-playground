@@ -281,3 +281,13 @@ td.num { font-family: ui-monospace, monospace; white-space: nowrap; }
 .node.path { background: #4c78a8; border-color: #4c78a8; color: #fff; }
 .node.sibling { background: #f58518; border-color: #f58518; color: #000; }
 .node:not(:disabled) { cursor: pointer; }
+
+/* sandbox */
+.wallets { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
+.wallets .card { display: grid; gap: 0.15rem; align-content: start; }
+.incoming { color: #3fb96d; }
+.outgoing { color: #e5534b; }
+.addr { word-break: break-all; font-size: 0.8rem; margin-top: 0.4rem; }
+input.narrow { width: 5.5rem; }
+select { font: inherit; padding: 0.3rem; }
+label { display: inline-flex; gap: 0.3rem; align-items: center; }

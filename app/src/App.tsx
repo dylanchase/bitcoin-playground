@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { createSandboxSource } from "@playground/data";
+import { REGTEST_BITS } from "@playground/engine";
+import { SandboxChain } from "@playground/sim";
+import { SandboxPanel, useChain } from "./SandboxPanel";
 import { BlockExplorer } from "./BlockExplorer";
 import { ScriptLab } from "./ScriptLab";
 import { SpendViewer } from "./SpendViewer";
@@ -7,6 +11,7 @@ import type { ViewMode } from "./ViewToggle";
 
 type Section = "explore" | "sandbox";
 type Tool = "blocks" | "decode" | "spend";
+type SandboxTool = "chain" | "blocks" | "decode" | "lab";
 
 export function App() {
   const [section, setSection] = useState<Section>("explore");
@@ -17,6 +22,17 @@ export function App() {
     setTool("decode");
   };
   const [mode, setMode] = useState<ViewMode>("beginner");
+
+  // The private chain lives here, so it survives switching tabs. "Start over" makes a fresh one.
+  const [sandbox, setSandbox] = useState(() => new SandboxChain());
+  const sandboxVersion = useChain(sandbox);
+  const sandboxSource = useMemo(() => createSandboxSource(sandbox), [sandbox]);
+  const [sandboxTool, setSandboxTool] = useState<SandboxTool>("chain");
+  const [sandboxTx, setSandboxTx] = useState<{ txid: string; n: number } | null>(null);
+  const decodeInSandbox = (txid: string) => {
+    setSandboxTx((old) => ({ txid, n: (old?.n ?? 0) + 1 }));
+    setSandboxTool("decode");
+  };
 
   return (
     <div className="shell">
@@ -53,10 +69,25 @@ export function App() {
         ) : (
           <>
             <nav className="subnav" aria-label="Sandbox tools">
-              <button aria-pressed={true}>Script lab</button>
+              <button aria-pressed={sandboxTool === "chain"} onClick={() => setSandboxTool("chain")}>
+                Wallets and mining
+              </button>
+              <button aria-pressed={sandboxTool === "blocks"} onClick={() => setSandboxTool("blocks")}>
+                Blocks
+              </button>
+              <button aria-pressed={sandboxTool === "decode"} onClick={() => setSandboxTool("decode")}>
+                Decode a transaction
+              </button>
+              <button aria-pressed={sandboxTool === "lab"} onClick={() => setSandboxTool("lab")}>
+                Script lab
+              </button>
             </nav>
-            <ScriptLab />
-            <p className="small">A private chain with wallets and transactions you can build on and break is coming here too.</p>
+            {sandboxTool === "chain" && <SandboxPanel chain={sandbox} onReset={() => setSandbox(new SandboxChain())} onDecode={decodeInSandbox} />}
+            {sandboxTool === "blocks" && (
+              <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />
+            )}
+            {sandboxTool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={sandboxTx} source={sandboxSource} />}
+            {sandboxTool === "lab" && <ScriptLab />}
           </>
         )}
       </main>
