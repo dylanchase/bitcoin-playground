@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (691 engine tests, 67 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (691 engine tests, 88 sim tests, 11 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -45,7 +45,7 @@ Done and tested against real mainnet transactions (691 engine tests, 67 sim test
   mempool, fee-rate block assembly, instant mining, and full validation of every block it connects
   (the engine's block checks plus script checks on every input). Policy rules (minimum fee, dust,
   standard size) are separate from consensus rules. Wallets pick coins, add change, settle the fee and
-  sign P2WPKH or P2PKH. Refusals come with readable reasons: double spend, immature coinbase, missing
+  sign P2PKH, P2WPKH, Taproot key path (BIP86), P2WSH multisig (BIP67-sorted keys) and Taproot script-path multisig (`OP_CHECKSIGADD`, unspendable internal key). Refusals come with readable reasons: double spend, immature coinbase, missing
   inputs, bad signature, outputs over inputs, dust, low fee, non-final. Served through `ChainSource`, so the
   block pages and transaction decoder show it unchanged. Not yet: reorgs, RBF, BIP68 relative locks.
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
@@ -128,7 +128,7 @@ Do this before M4, since the sandbox will trust the engine.
   list the rest as known gaps.
 - **Done when:** the supported subset passes, and unsupported cases are listed in the repo.
 
-### M4. Sandbox chain (regtest in the browser) (built, P2WPKH/P2PKH wallets; multisig and Taproot builders still to come)
+### M4. Sandbox chain (regtest in the browser) (built: P2PKH, P2WPKH, P2TR, P2WSH multisig and Taproot multisig wallets)
 
 A private chain per user. Keys and wallets, UTXOs, a mempool, "mine a block",
 instant free coins. Validated by the same engine as the explorer.

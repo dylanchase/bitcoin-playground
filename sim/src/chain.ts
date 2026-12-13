@@ -125,8 +125,9 @@ const isUnspendable = (script: Uint8Array) => script[0] === 0x6a; // OP_RETURN
 
 /** The smallest amount a node will relay for an output of this kind. Smaller ones cost more to spend than they are worth. */
 export function dustLimit(script: Uint8Array): bigint {
-  const isSegwit = script.length >= 4 && script[0] === 0x00 && (script[1] === 0x14 || script[1] === 0x20);
-  return isSegwit ? 294n : 546n;
+  if (script.length === 22 && script[0] === 0x00 && script[1] === 0x14) return 294n; // P2WPKH
+  if (script.length === 34 && (script[0] === 0x00 || script[0] === 0x51) && script[1] === 0x20) return 330n; // P2WSH, P2TR
+  return 546n;
 }
 
 /** A readable reference to an output, for error messages. */
@@ -372,7 +373,7 @@ export class SandboxChain {
     for (let i = 0; i < tx.inputs.length; i++) {
       const result = verifySpend(tx, i, prevouts[i]!, { trace: false, prevouts });
       if (!result.valid) {
-        return fail("bad-script", `Input ${i} is not allowed to spend that coin: ${result.error ?? "its script failed"}.`);
+        return fail("bad-script", `Input ${i} is not allowed to spend that coin: ${explainScriptError(result.error)}`);
       }
     }
     return { ok: true, fee: totalIn - totalOut };
@@ -606,4 +607,16 @@ function pushHeight(height: number): Uint8Array {
 
 function parseBlockData(data: Uint8Array | string): Block {
   return parseBlock(typeof data === "string" ? data.trim() : data);
+}
+
+/** The engine's error, with a plain-English hint for the failures people actually run into. */
+function explainScriptError(error: string | undefined): string {
+  if (!error) return "its script failed.";
+  const hints: [RegExp, string][] = [
+    [/stack underflow|invalid stack operation/i, "the script wanted more items than it was given. For a multisig this usually means too few signatures."],
+    [/signature|schnorr|ecdsa/i, "a signature did not match. Either the wrong key signed, or the transaction was changed after it was signed."],
+    [/false|empty stack/i, "the script ran but did not come out true, so the conditions for spending were not met (for a multisig: not enough valid signatures)."],
+  ];
+  const hint = hints.find(([re]) => re.test(error))?.[1];
+  return hint ? `${error}: ${hint}` : `${error}.`;
 }

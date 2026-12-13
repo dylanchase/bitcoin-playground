@@ -5,28 +5,105 @@
  * "your balance" is a total of the unspent outputs locked to your key. This file chooses which of them to spend
  * (coin selection), adds a change output for the rest, works out the fee and signs.
  */
-import { addressToScript, bytesToHex, scriptToAddress, transactionSize, type Transaction, type TxInput, type TxOutput } from "@playground/engine";
-import { concatBytes } from "@playground/engine";
+import {
+  addressToScript,
+  bytesToHex,
+  concatBytes,
+  scriptToAddress,
+  tapLeafHash,
+  taprootOutputKey,
+  transactionSize,
+  type PrevOutput,
+  type Transaction,
+  type TxInput,
+  type TxOutput,
+} from "@playground/engine";
 import { MIN_RELAY_FEE_RATE, dustLimit, type SandboxChain, type Utxo } from "./chain";
-import { p2pkhScript, p2wpkhScript, signLegacyInput, signP2wpkhInput } from "./sign";
+import { multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, sortKeys, tapMultisigScript, taprootSingleLeaf } from "./scripts";
+import {
+  p2pkhScript,
+  p2wpkhScript,
+  signLegacyInput,
+  signP2wpkhInput,
+  signTapscript,
+  signTaprootKeyPath,
+  signWitnessScriptInput,
+} from "./sign";
 import { testKey, type TestKey, type TestKeyName } from "./testKeys";
 
-export type WalletKind = "p2wpkh" | "p2pkh";
+/**
+ * What kind of address a wallet uses, which decides who can spend it and how:
+ *  - p2pkh: the original one key, one signature
+ *  - p2wpkh: one key, SegWit (smaller and cheaper)
+ *  - p2tr: one key, Taproot (a Schnorr signature)
+ *  - p2wsh-multisig: m of n keys must sign, SegWit style: the whole script is revealed when spent
+ *  - p2tr-multisig: m of n keys, Taproot style: no key path, spent through a script revealed only when used
+ */
+export type WalletKind = "p2wpkh" | "p2pkh" | "p2tr" | "p2wsh-multisig" | "p2tr-multisig";
 
 export interface Wallet {
-  name: TestKeyName;
+  /** Unique, and what the interface shows. */
+  name: string;
   kind: WalletKind;
+  /** One line about who can spend from it. */
+  description: string;
+  /** Everyone who holds one of its keys. One for a single-key wallet. */
+  keys: TestKey[];
+  /** The first key: the owner of a single-key wallet. */
   key: TestKey;
+  /** How many of `keys` must sign. 1 for a single-key wallet. */
+  required: number;
   /** The locking script of this wallet's address. */
   script: Uint8Array;
-  /** The regtest address (bcrt1… for SegWit, m… or n… for legacy). */
+  /** The regtest address (bcrt1… for SegWit and Taproot, m… or n… for legacy). */
   address: string;
+  /** P2WSH multisig: the script that is revealed, and hashed in the address. */
+  witnessScript?: Uint8Array;
+  /** Taproot wallets: what is needed to spend through the key path or the script path. */
+  taproot?: { internalKey: Uint8Array; leafScript?: Uint8Array; controlBlock?: Uint8Array; merkleRoot?: Uint8Array };
 }
 
-export function createWallet(name: TestKeyName, kind: WalletKind = "p2wpkh"): Wallet {
+const xOnly = (key: TestKey) => key.publicKey.slice(1);
+
+export function createWallet(name: TestKeyName, kind: "p2wpkh" | "p2pkh" | "p2tr" = "p2wpkh"): Wallet {
   const key = testKey(name);
+  const base = { name: kind === "p2wpkh" ? name : `${name} (${kind === "p2tr" ? "Taproot" : "legacy"})`, keys: [key], key, required: 1 };
+  if (kind === "p2tr") {
+    const output = taprootOutputKey(xOnly(key))!; // no script tree: the output key is the key plus a tweak of nothing (BIP86)
+    const script = p2trScript(output.key);
+    return { ...base, kind, description: `${name}'s key only. A Taproot address: it looks the same on the chain as any other Taproot spend.`, script, address: scriptToAddress(script, "regtest")!, taproot: { internalKey: xOnly(key) } };
+  }
   const script = kind === "p2wpkh" ? p2wpkhScript(key.publicKeyHash) : p2pkhScript(key.publicKeyHash);
-  return { name, kind, key, script, address: scriptToAddress(script, "regtest")! };
+  const description = kind === "p2wpkh" ? `${name}'s key only.` : `${name}'s key only, in the original pre-SegWit style.`;
+  return { ...base, kind, description, script, address: scriptToAddress(script, "regtest")! };
+}
+
+/**
+ * A wallet shared by several keyholders, where `required` of them must sign to spend.
+ * `p2wsh` is the SegWit way; `p2tr` is the Taproot way.
+ */
+export function createMultisigWallet(names: TestKeyName[], required: number, kind: "p2wsh" | "p2tr" = "p2wsh"): Wallet {
+  const keys = [...names.map(testKey)].sort((a, b) => (bytesToHex(a.publicKey) < bytesToHex(b.publicKey) ? -1 : 1)); // BIP67 order
+  const label = `${required}-of-${keys.length} ${names.join(" + ")}`;
+  const description = `${required} of ${keys.length} keys must sign: ${names.join(", ")}.`;
+  if (kind === "p2wsh") {
+    const witnessScript = multisigScript(required, sortKeys(keys.map((k) => k.publicKey)));
+    const script = p2wshScript(witnessScript);
+    return { name: label, kind: "p2wsh-multisig", description, keys, key: keys[0]!, required, script, address: scriptToAddress(script, "regtest")!, witnessScript };
+  }
+  const leafScript = tapMultisigScript(required, keys.map(xOnly));
+  const single = taprootSingleLeaf(NUMS_INTERNAL_KEY, leafScript);
+  return {
+    name: `${label} (Taproot)`,
+    kind: "p2tr-multisig",
+    description: `${description} The key path is switched off, so the script is the only way in.`,
+    keys,
+    key: keys[0]!,
+    required,
+    script: single.script,
+    address: scriptToAddress(single.script, "regtest")!,
+    taproot: { internalKey: NUMS_INTERNAL_KEY, leafScript, controlBlock: single.controlBlock, merkleRoot: tapLeafHash(leafScript) },
+  };
 }
 
 export class WalletError extends Error {}
@@ -85,6 +162,11 @@ export interface PaymentRequest {
   coins?: Utxo[];
   /** Where change goes. Defaults to a new output to the same wallet. */
   changeTo?: Uint8Array;
+  /**
+   * Which keyholders sign, by name. Only matters for shared wallets: the default is the first `required` of them.
+   * Give fewer than `required` to see what an under-signed transaction looks like to a node.
+   */
+  signers?: string[];
 }
 
 export interface Payment {
@@ -137,7 +219,7 @@ export function buildPayment(chain: SandboxChain, wallet: Wallet, request: Payme
     const outputs: TxOutput[] = [{ value: amount, scriptPubKey: toScript }];
     const keepChange = change >= dustLimit(changeScript);
     if (keepChange) outputs.push({ value: change, scriptPubKey: changeScript });
-    const tx = sign(wallet, chosen, outputs);
+    const tx = sign(wallet, chosen, outputs, request.signers);
     const size = transactionSize(tx);
     const needed = BigInt(Math.ceil(feeRate * size.vsize));
     // If the fee we guessed is enough, and not wastefully more than needed (when there is no change to take the slack), we are done.
@@ -150,18 +232,45 @@ export function buildPayment(chain: SandboxChain, wallet: Wallet, request: Payme
   throw new WalletError("Could not settle on a fee for this payment.");
 }
 
-function sign(wallet: Wallet, coins: Utxo[], outputs: TxOutput[]): Transaction {
+function sign(wallet: Wallet, coins: Utxo[], outputs: TxOutput[], signerNames?: string[]): Transaction {
   const inputs: TxInput[] = coins.map((c) => ({ prevTxid: c.txid, vout: c.vout, scriptSig: new Uint8Array(), sequence: RBF_SEQUENCE, witness: [] }));
   const tx: Transaction = { version: 2, inputs, outputs, lockTime: 0 };
+  const prevouts: PrevOutput[] = coins.map((c) => ({ scriptPubKey: c.scriptPubKey, value: c.value }));
+  // The keyholders who sign, in the order their keys appear in the script. Extra signatures would make a multisig fail, so stop at `required`.
+  const names = signerNames ?? wallet.keys.slice(0, wallet.required).map((k) => k.name);
+  const signers = wallet.keys.filter((k) => names.includes(k.name)).slice(0, wallet.required);
+
   coins.forEach((coin, i) => {
     if (bytesToHex(coin.scriptPubKey) !== bytesToHex(wallet.script)) {
       throw new WalletError(`The coin ${coin.txid.slice(0, 8)}…:${coin.vout} is not locked to this wallet's key, so it cannot sign for it.`);
     }
-    if (wallet.kind === "p2wpkh") {
-      inputs[i]!.witness = signP2wpkhInput(tx, i, coin.value, wallet.key.secretKey, wallet.key.publicKey);
-    } else {
-      const sig = signLegacyInput(tx, i, coin.scriptPubKey, wallet.key.secretKey);
-      inputs[i]!.scriptSig = concatBytes(Uint8Array.of(sig.length), sig, Uint8Array.of(wallet.key.publicKey.length), wallet.key.publicKey);
+    const input = inputs[i]!;
+    switch (wallet.kind) {
+      case "p2wpkh":
+        input.witness = signP2wpkhInput(tx, i, coin.value, wallet.key.secretKey, wallet.key.publicKey);
+        break;
+      case "p2pkh": {
+        const sig = signLegacyInput(tx, i, coin.scriptPubKey, wallet.key.secretKey);
+        input.scriptSig = concatBytes(Uint8Array.of(sig.length), sig, Uint8Array.of(wallet.key.publicKey.length), wallet.key.publicKey);
+        break;
+      }
+      case "p2tr":
+        input.witness = [signTaprootKeyPath(tx, i, prevouts, wallet.key.secretKey)];
+        break;
+      case "p2wsh-multisig": {
+        // CHECKMULTISIG has an old bug that pops one extra item, so the witness starts with a throwaway empty one.
+        const sigs = signers.map((k) => signWitnessScriptInput(tx, i, wallet.witnessScript!, coin.value, k.secretKey));
+        input.witness = [new Uint8Array(), ...sigs, wallet.witnessScript!];
+        break;
+      }
+      case "p2tr-multisig": {
+        const { leafScript, controlBlock, merkleRoot } = wallet.taproot!;
+        // One slot per key, in script order. A key that is not signing leaves its slot empty, which counts as zero.
+        const slots = wallet.keys.map((k) => (signers.includes(k) ? signTapscript(tx, i, prevouts, merkleRoot!, k.secretKey) : new Uint8Array()));
+        // The script reads its first signature from the top of the stack, so the witness lists them backwards.
+        input.witness = [...slots.reverse(), leafScript!, controlBlock!];
+        break;
+      }
     }
   });
   return tx;

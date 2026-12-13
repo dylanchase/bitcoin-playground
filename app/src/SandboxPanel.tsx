@@ -1,6 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   buildPayment,
+  createMultisigWallet,
   createWallet,
   spendableCoins,
   WalletError,
@@ -10,10 +11,18 @@ import {
   type Wallet,
 } from "@playground/sim";
 import { bytesToHex as hex, txid as txidOf } from "@playground/engine";
-import { DOUBLE_SPEND_HELP, FEE_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import { DOUBLE_SPEND_HELP, FEE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
 import { formatBtc, shortHex } from "./format";
 
-export const SANDBOX_WALLETS: Wallet[] = (["alice", "bob", "carol"] as const).map((n) => createWallet(n));
+/** Single-key wallets, then wallets that several people share. */
+export const PERSONAL_WALLETS: Wallet[] = [createWallet("alice"), createWallet("bob"), createWallet("carol")];
+export const SHARED_WALLETS: Wallet[] = [
+  createWallet("carol", "p2tr"),
+  createMultisigWallet(["alice", "bob"], 2),
+  createMultisigWallet(["alice", "bob", "carol"], 2),
+  createMultisigWallet(["alice", "bob", "carol"], 2, "p2tr"),
+];
+export const SANDBOX_WALLETS: Wallet[] = [...PERSONAL_WALLETS, ...SHARED_WALLETS];
 const byName = (name: string) => SANDBOX_WALLETS.find((w) => w.name === name)!;
 
 /** Redraws the component whenever the chain changes. */
@@ -45,11 +54,18 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
   const [feeRate, setFeeRate] = useState("2");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [last, setLast] = useState<Payment | null>(null);
+  const [signing, setSigning] = useState<Record<string, string[]>>({}); // wallet name -> who signs
 
   const mine = (wallet: Wallet, n: number) => {
     chain.mine(wallet.script, n);
     setOutcome(null);
   };
+
+  const fromWallet = byName(from);
+  const shared = fromWallet.keys.length > 1;
+  const signers = signing[from] ?? fromWallet.keys.slice(0, fromWallet.required).map((k) => k.name);
+  const toggleSigner = (name: string) =>
+    setSigning({ ...signing, [from]: signers.includes(name) ? signers.filter((n) => n !== name) : [...signers, name] });
 
   function send() {
     setOutcome(null);
@@ -59,6 +75,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         to: to === "custom" ? custom : byName(to).address,
         amount: parseBtc(amount),
         feeRate: Number(feeRate) || 0,
+        signers: shared ? signers : undefined,
       });
       const verdict = chain.submitTransaction(payment.tx);
       if (verdict.ok) {
@@ -81,6 +98,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         amount: 1_000_000n,
         feeRate: Number(feeRate) * 5 || 10,
         coins: last.inputs,
+        signers: shared ? signers : undefined,
       });
       const verdict = chain.submitTransaction(attempt.tx);
       setOutcome(
@@ -120,23 +138,10 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
       </div>
 
       <h3>Wallets</h3>
-      <div className="wallets">
-        {SANDBOX_WALLETS.map((w) => {
-          const b = walletBalance(chain, w);
-          return (
-            <div className="card" key={w.name}>
-              <div className="big">{w.name}</div>
-              <div className="big">{formatBtc(b.spendable)} BTC</div>
-              <div className="small">spendable</div>
-              {b.immature > 0n && <div className="small">+ {formatBtc(b.immature)} still maturing (mining rewards need 100 blocks)</div>}
-              {b.incoming > 0n && <div className="small incoming">+ {formatBtc(b.incoming)} incoming (not yet in a block)</div>}
-              {b.outgoing > 0n && <div className="small outgoing">− {formatBtc(b.outgoing)} being spent (not yet in a block)</div>}
-              <div className="small">{spendableCoins(chain, w).length} coin(s) to spend</div>
-              <code className="addr" title={w.address}>{shortHex(w.address, 12)}</code>
-            </div>
-          );
-        })}
-      </div>
+      <div className="wallets">{PERSONAL_WALLETS.map((w) => <WalletCard key={w.name} chain={chain} wallet={w} />)}</div>
+      <h3>Shared wallets</h3>
+      <p className="small">{SHARED_WALLET_HELP}</p>
+      <div className="wallets">{SHARED_WALLETS.map((w) => <WalletCard key={w.name} chain={chain} wallet={w} />)}</div>
       <p className="small">These keys are public test keys: anyone can work out alice's private key. Never send real bitcoin to these addresses.</p>
 
       <h3>Mine</h3>
@@ -161,6 +166,19 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         <label>Fee <input className="narrow" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} aria-label="Fee rate in satoshis per virtual byte" /> sat/vB</label>
         <button onClick={send}>Send</button>
       </div>
+      {shared && (
+        <div className="row">
+          <span>
+            {fromWallet.name} needs {fromWallet.required} of {fromWallet.keys.length} signatures. Who signs?
+          </span>
+          {fromWallet.keys.map((k) => (
+            <label key={k.name}>
+              <input type="checkbox" checked={signers.includes(k.name)} onChange={() => toggleSigner(k.name)} /> {k.name}
+            </label>
+          ))}
+          {signers.length < fromWallet.required && <span className="small bad-text">Not enough: the node should refuse this.</span>}
+        </div>
+      )}
       <details className="glossary"><summary>What is a fee?</summary><p>{FEE_HELP}</p></details>
 
       {outcome?.kind === "sent" && (
@@ -220,3 +238,20 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
 }
 
 const txidOfPayment = (p: Payment) => txidOf(p.tx);
+
+function WalletCard({ chain, wallet: w }: { chain: SandboxChain; wallet: Wallet }) {
+  const b = walletBalance(chain, w);
+  return (
+    <div className="card">
+      <div className="big">{w.name}</div>
+      <div className="small">{w.description}</div>
+      <div className="big">{formatBtc(b.spendable)} BTC</div>
+      <div className="small">spendable</div>
+      {b.immature > 0n && <div className="small">+ {formatBtc(b.immature)} still maturing (mining rewards need 100 blocks)</div>}
+      {b.incoming > 0n && <div className="small incoming">+ {formatBtc(b.incoming)} incoming (not yet in a block)</div>}
+      {b.outgoing > 0n && <div className="small outgoing">− {formatBtc(b.outgoing)} being spent (not yet in a block)</div>}
+      <div className="small">{spendableCoins(chain, w).length} coin(s) to spend</div>
+      <code className="addr" title={w.address}>{shortHex(w.address, 12)}</code>
+    </div>
+  );
+}
