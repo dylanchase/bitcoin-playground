@@ -203,6 +203,10 @@ BIP340 Schnorr signatures, BIP341 key-path spends, tapscript (BIP342),
 
 ### M8. Live mempool and fee market
 
+**M8.1 built** (fee levels and watch-a-transaction, `data/src/feeMarket.ts`, `watch.ts`, `app/src/FeeMarket.tsx`). Deviation from the spec:
+the fee levels come from the mempool histogram alone (not the projected-blocks or recommended-fee endpoints, which read
+1 sat/vB while the network relayed payments at 0.14), so the table and the queue position use one consistent calculation.
+
 Scoped into five tickets (specs in `docs/specs/`): fee levels and watch-a-transaction (#1), interesting
 transactions including recent replacements (#2), teaching full RBF (#3), recreate a real stuck transaction in the
 sandbox (#4), and child-pays-for-parent (#5). The projected-blocks picture is deliberately not built, to avoid copying

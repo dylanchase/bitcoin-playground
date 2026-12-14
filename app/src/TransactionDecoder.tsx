@@ -4,6 +4,7 @@ import {
   hexToBytes,
   isCoinbase,
   parseTransactionWithSpans,
+  txid as transactionId,
   type PrevOutput,
 } from "@playground/engine";
 import { DECODE_SAMPLES } from "./samples";
@@ -19,14 +20,20 @@ export function TransactionDecoder({
   mode,
   setMode,
   request,
+  onRequestHandled,
   source = publicSource,
+  onWatch,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
   /** Ask the decoder to load a transaction (for example from a block page). A new `n` means a new request. */
   request?: { txid: string; n: number } | null;
+  /** Called once the request has been acted on, so it is not replayed when this page is opened again. */
+  onRequestHandled?: () => void;
   /** Which chain to look transactions up on. The public one by default. */
   source?: ChainSource;
+  /** Follow this payment on the Fee market page. Only offered for the public network. */
+  onWatch?: (txid: string) => void;
 }) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
@@ -80,6 +87,7 @@ export function TransactionDecoder({
     if (!request) return;
     setText(request.txid);
     void submit(request.txid);
+    onRequestHandled?.();
   }, [request?.n]);
 
   return (
@@ -129,6 +137,11 @@ export function TransactionDecoder({
 
       {decoded && (
         <>
+          {onWatch && (
+            <p className="small">
+              Is it still unconfirmed? <button onClick={() => onWatch(transactionId(decoded.tx))}>Watch it</button> to see where it sits in line and when it is mined.
+            </p>
+          )}
           <ViewToggle mode={mode} onChange={setMode} />
           <TransactionView
             decoded={decoded}

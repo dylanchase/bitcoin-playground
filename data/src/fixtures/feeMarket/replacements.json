@@ -1,0 +1,256 @@
+[
+ {
+  "tx": {
+   "txid": "a833a5fc17cc0ecfe739b5f4a3b4abc8c73fe968600ee70f32d1592f23459d17",
+   "fee": 81,
+   "vsize": 140.25,
+   "value": 1940831,
+   "rate": 0.5775401069518716,
+   "time": 1797213284,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213284,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "2cc1d0f243613ab32ba7e12aeaa42952439d053ab03b0816cbb28f2eeba3856f",
+     "fee": 66,
+     "vsize": 140.25,
+     "value": 1940846,
+     "rate": 0.47058823529411764,
+     "time": 1797213110,
+     "rbf": true,
+     "fullRbf": false
+    },
+    "time": 1797213110,
+    "fullRbf": false,
+    "replaces": [
+     {
+      "tx": {
+       "txid": "1a3c09fe56c6eb08b682bdc11096dd37cf25954a3ff01478b749fce89eb10433",
+       "fee": 51,
+       "vsize": 140.25,
+       "value": 1940861,
+       "rate": 0.36363636363636365,
+       "time": 1797213095,
+       "rbf": true,
+       "fullRbf": false
+      },
+      "time": 1797213095,
+      "fullRbf": false,
+      "replaces": [
+       {
+        "tx": {
+         "txid": "634dfc993054ff0f1ed7c4ca3efa6c799fa7f95c8c2efdae6d08e03af3360de9",
+         "fee": 36,
+         "vsize": 140.25,
+         "value": 1940876,
+         "rate": 0.25668449197860965,
+         "time": 1797213054,
+         "rbf": true,
+         "fullRbf": false
+        },
+        "time": 1797213054,
+        "fullRbf": false,
+        "replaces": [
+         {
+          "tx": {
+           "txid": "ca6b3a8396c4fd2da92790d0970ca9a5349adbfbd86d41135dc928f5f8d1499d",
+           "fee": 21,
+           "vsize": 140.25,
+           "value": 1940891,
+           "rate": 0.1497326203208556,
+           "time": 1797213013,
+           "rbf": true
+          },
+          "time": 1797213013,
+          "interval": 41,
+          "fullRbf": false,
+          "replaces": []
+         }
+        ],
+        "interval": 41
+       }
+      ],
+      "interval": 15
+     }
+    ],
+    "interval": 174
+   }
+  ]
+ },
+ {
+  "tx": {
+   "txid": "27425547466fda78de3ef5078d427caa42012cc5896ff72b4f0a640e62224db6",
+   "fee": 360,
+   "vsize": 139,
+   "value": 553588,
+   "rate": 1.0119904076738608,
+   "time": 1797213278,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213278,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "38f8399d572ab13a4f74708ef6b9bf0024af36e06cb9783c4075e367b7dd82ba",
+     "fee": 171,
+     "vsize": 139,
+     "value": 553777,
+     "rate": 0.5587529976019184,
+     "time": 1797213241,
+     "rbf": true,
+     "fullRbf": false
+    },
+    "time": 1797213241,
+    "fullRbf": false,
+    "replaces": [
+     {
+      "tx": {
+       "txid": "186d17cdffa934f79f3c1c56ba1f7266024976434b7678a8cab8b84f3d197a2d",
+       "fee": 31,
+       "vsize": 139,
+       "value": 553917,
+       "rate": 0.22302158273381295,
+       "time": 1797212059,
+       "rbf": true
+      },
+      "time": 1797212059,
+      "interval": 1182,
+      "fullRbf": false,
+      "replaces": []
+     }
+    ],
+    "interval": 37
+   }
+  ]
+ },
+ {
+  "tx": {
+   "txid": "b55904bd17acccfe7aeebafbbe58ed88ea1fee6670a5892fe1f0400223facb02",
+   "fee": 344,
+   "vsize": 171.5,
+   "value": 85413137,
+   "rate": 2.0058309037900877,
+   "time": 1797213275,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213275,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "5500594d01c37323f6055f9a5291e5f8428e3c58da3080fae7e3464211a24909",
+     "fee": 141,
+     "vsize": 140.25,
+     "value": 85413340,
+     "rate": 1.0053475935828877,
+     "time": 1797212551,
+     "rbf": true
+    },
+    "time": 1797212551,
+    "interval": 724,
+    "fullRbf": false,
+    "replaces": []
+   }
+  ]
+ },
+ {
+  "tx": {
+   "txid": "f2e17dfe90449a7670bcd2b7da526d7897ac935fd9c0ff371e7e373225927b3b",
+   "fee": 406,
+   "vsize": 202.5,
+   "value": 85520949,
+   "rate": 2.004938271604938,
+   "time": 1797213259,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213259,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "83b17d33afff0d38eaf8f0ab3b7fa8501e2b04ba187110cba13915d5cd336db2",
+     "fee": 141,
+     "vsize": 140.25,
+     "value": 85521214,
+     "rate": 1.0053475935828877,
+     "time": 1797212366,
+     "rbf": true
+    },
+    "time": 1797212366,
+    "interval": 893,
+    "fullRbf": false,
+    "replaces": []
+   }
+  ]
+ },
+ {
+  "tx": {
+   "txid": "c191a7095c6964d3fa192131e00dcd522cf5d49efccc00c0b904d0b656bfe940",
+   "fee": 648,
+   "vsize": 140.5,
+   "value": 2885883,
+   "rate": 4.612099644128114,
+   "time": 1797213241,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213241,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "99c35e1e1c533cc3a7ee979eb62d4230072f79a17ebbefe82f5190bb9dc6cd3e",
+     "fee": 216,
+     "vsize": 140.25,
+     "value": 2886315,
+     "rate": 1.5401069518716577,
+     "time": 1797212657,
+     "rbf": true
+    },
+    "time": 1797212657,
+    "interval": 584,
+    "fullRbf": false,
+    "replaces": []
+   }
+  ]
+ },
+ {
+  "tx": {
+   "txid": "002153d1e9a82b0ff33dec649a9e8dd3b3f1ed3caae7691ff907b754ab83dab6",
+   "fee": 525,
+   "vsize": 171.25,
+   "value": 7815803,
+   "rate": 3.065693430656934,
+   "time": 1797213216,
+   "rbf": true,
+   "fullRbf": false
+  },
+  "time": 1797213216,
+  "fullRbf": false,
+  "replaces": [
+   {
+    "tx": {
+     "txid": "767707af210fc79845c24353f7f7088abf3d6e1d42e366c83e063710a94adbc1",
+     "fee": 221,
+     "vsize": 143.5,
+     "value": 7816107,
+     "rate": 1.5400696864111498,
+     "time": 1797212633,
+     "rbf": true
+    },
+    "time": 1797212633,
+    "interval": 583,
+    "fullRbf": false,
+    "replaces": []
+   }
+  ]
+ }
+]
