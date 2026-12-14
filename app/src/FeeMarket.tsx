@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CONFIRMATIONS_SHOWN,
   checkTxid,
+  createMempoolCache,
   createMempoolSpaceFeeMarket,
   feeBands,
   feeLevels,
@@ -15,6 +16,7 @@ import {
   blockRange,
   FEE_GLOSSARY,
   FEE_MARKET_INTRO,
+  formatRange,
   formatRate,
   formatWait,
   levelText,
@@ -30,6 +32,8 @@ import {
 import { formatBytes, formatTime, shortHex, timeAgo } from "./format";
 
 const market = createMempoolSpaceFeeMarket();
+/** One shared snapshot of the mempool, so the fee table and a watched payment agree and the API is asked about once a minute. */
+const mempoolCache = createMempoolCache(market);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const REFRESH_MS = 60_000;
 
@@ -46,12 +50,15 @@ function useVisible(): boolean {
 
 export function FeeMarket({
   request,
+  onRequestHandled,
   onDecode,
   onOpenBlock,
   onOpenExperiments,
 }: {
   /** Start watching this payment (from the Decode page). A new `n` means a new request. */
   request?: { txid: string; n: number } | null;
+  /** Called once the request has been acted on, so it is not replayed when this page is opened again. */
+  onRequestHandled?: () => void;
   onDecode: (txid: string) => void;
   onOpenBlock: (hash: string, height: number) => void;
   onOpenExperiments: () => void;
@@ -60,8 +67,8 @@ export function FeeMarket({
     <section>
       <h2>Fee market</h2>
       <p>{FEE_MARKET_INTRO}</p>
-      <WatchPanel request={request} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />
-      <FeeLevels />
+      <WatchPanel request={request} onRequestHandled={onRequestHandled} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />
+      <FeeLevels onOpenExperiments={onOpenExperiments} />
       <details className="glossary">
         <summary>Words used on this page</summary>
         <dl>
@@ -79,15 +86,15 @@ export function FeeMarket({
 
 // ------------------------------------------------------------------ what is waiting
 
-function FeeLevels() {
+function FeeLevels({ onOpenExperiments }: { onOpenExperiments: () => void }) {
   const visible = useVisible();
   const [summary, setSummary] = useState<MempoolSummary | null>(null);
   const [error, setError] = useState("");
   const [loadedAt, setLoadedAt] = useState(0);
 
-  async function load() {
+  async function load(force = false) {
     try {
-      setSummary(await market.getMempool());
+      setSummary(await mempoolCache.get({ force }));
       setLoadedAt(Date.now());
       setError("");
     } catch (e) {
@@ -98,7 +105,7 @@ function FeeLevels() {
   useEffect(() => {
     if (!visible) return;
     void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
+    const timer = setInterval(() => void load(true), REFRESH_MS);
     return () => clearInterval(timer);
   }, [visible]);
 
@@ -115,14 +122,14 @@ function FeeLevels() {
       {summary && mood && (
         <>
           <div className={mood.level === "busy" ? "verdict bad" : mood.level === "moderate" ? "verdict unknown" : "verdict ok"}>
-            <strong>{moodHeadline(mood)}</strong> {moodDetail(mood, summary.vsize / 1_000_000)}
+            <strong>{moodHeadline(mood)}</strong> {moodDetail(mood, summary.vsize)}
           </div>
 
           <h3>What a fee buys</h3>
           <table className="fee-table">
             <thead>
               <tr>
-                <th>To be mined within</th>
+                <th>Mined after about, on average</th>
                 <th>You need</th>
               </tr>
             </thead>
@@ -138,6 +145,9 @@ function FeeLevels() {
             </tbody>
           </table>
           <p className="small">{WAIT_CAVEAT}</p>
+          <p className="small">
+            Want to see a payment get stuck, and fix it, without risking real money? <button onClick={onOpenExperiments}>Open the sandbox experiments</button> and choose "The stuck transaction".
+          </p>
 
           <h3>How much waits at each fee rate</h3>
           <p className="small">{BARS_HELP}</p>
@@ -155,7 +165,7 @@ function FeeLevels() {
           </div>
           <p className="small">
             Fee rate in sat/vB. {summary.count.toLocaleString("en-US")} payments waiting. Updated {timeAgo(loadedAt / 1000)}, then every minute while this page is open.{" "}
-            <button onClick={() => void load()}>Refresh</button>
+            <button onClick={() => void load(true)}>Refresh</button>
           </p>
         </>
       )}
@@ -173,7 +183,7 @@ function useWatch(txid: string | null): { state: WatchState | null; refresh: () 
   useEffect(() => {
     setState(null);
     if (!txid) return;
-    const watch = watchTransaction(market, txid, setState, { hidden: document.hidden });
+    const watch = watchTransaction(market, txid, setState, { hidden: document.hidden, mempool: mempoolCache });
     watchRef.current = watch;
     const onVisibility = () => watch.setHidden(document.hidden);
     document.addEventListener("visibilitychange", onVisibility);
@@ -197,7 +207,7 @@ function useWatch(txid: string | null): { state: WatchState | null; refresh: () 
   return { state, refresh: () => watchRef.current?.refresh() };
 }
 
-function WatchPanel({ request, onDecode, onOpenBlock, onOpenExperiments }: { request?: { txid: string; n: number } | null; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenExperiments }: { request?: { txid: string; n: number } | null; onRequestHandled?: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
   const [text, setText] = useState("");
   const [txid, setTxid] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -215,7 +225,10 @@ function WatchPanel({ request, onDecode, onOpenBlock, onOpenExperiments }: { req
   };
 
   useEffect(() => {
-    if (request) start(request.txid);
+    if (request) {
+      start(request.txid);
+      onRequestHandled?.();
+    }
   }, [request?.n]);
 
   return (
@@ -226,7 +239,7 @@ function WatchPanel({ request, onDecode, onOpenBlock, onOpenExperiments }: { req
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
-          if (text.trim() === txid) refresh();
+          if (checkTxid(text) === txid) refresh();
           else start(text);
         }}
       >
@@ -245,7 +258,7 @@ function WatchPanel({ request, onDecode, onOpenBlock, onOpenExperiments }: { req
         )}
       </form>
       {problem && <p className="error">{problem}</p>}
-      {state && txid && <WatchStatus state={state} txid={txid} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />}
+      {state && txid && <WatchStatus state={state} txid={txid} onRefresh={refresh} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />}
     </>
   );
 }
@@ -259,8 +272,12 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function WatchStatus({ state, txid, onDecode, onOpenBlock, onOpenExperiments }: { state: WatchState; txid: string; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
-  const updated = (t: number) => <p className="small">Checked {timeAgo(t / 1000)}. It checks again by itself.</p>;
+function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExperiments }: { state: WatchState; txid: string; onRefresh: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+  const updated = (t: number) => (
+    <p className="small">
+      Checked {timeAgo(t / 1000)}. It checks again by itself. <button onClick={onRefresh}>Check now</button>
+    </p>
+  );
   const decode = <button onClick={() => onDecode(txid)}>Decode this transaction</button>;
 
   if (state.kind === "checking") return <p>Looking for the payment…</p>;
@@ -312,14 +329,14 @@ function WatchStatus({ state, txid, onDecode, onOpenBlock, onOpenExperiments }: 
     <div className="card">
       <p className="big">Waiting to be mined</p>
       <p>
-        <strong>{pendingText(position.block)}</strong> Expect it in about {formatWait(position.minutes)}, on average.
+        <strong>{pendingText(position.block)}</strong> Expect it in about {formatWait(position.minutes)} on average: {formatRange(position.block)}.
       </p>
       <dl className="observations">
         <Fact label="Fee">
           {info.fee.toLocaleString("en-US")} sat for {info.vsize.toLocaleString("en-US", { maximumFractionDigits: 2 })} vB: {formatRate(feeRate)}
         </Fact>
         {helped && <Fact label="Effective rate">{formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.</Fact>}
-        <Fact label="Ahead of it">{position.bytesAhead === 0 ? "nothing" : formatBytes(Math.round(position.bytesAhead)) + " of payments at the same or a higher rate"}</Fact>
+        <Fact label="Ahead of it">{position.bytesAhead === 0 ? "nothing" : `about ${formatBytes(Math.round(position.bytesAhead))} of payments paying more or the same (an estimate, good to about 25 kB)`}</Fact>
         <Fact label="Next block needs">{position.block === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
         {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
       </dl>

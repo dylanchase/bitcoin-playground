@@ -20,6 +20,7 @@ export function TransactionDecoder({
   mode,
   setMode,
   request,
+  onRequestHandled,
   source = publicSource,
   onWatch,
 }: {
@@ -27,6 +28,8 @@ export function TransactionDecoder({
   setMode: (m: ViewMode) => void;
   /** Ask the decoder to load a transaction (for example from a block page). A new `n` means a new request. */
   request?: { txid: string; n: number } | null;
+  /** Called once the request has been acted on, so it is not replayed when this page is opened again. */
+  onRequestHandled?: () => void;
   /** Which chain to look transactions up on. The public one by default. */
   source?: ChainSource;
   /** Follow this payment on the Fee market page. Only offered for the public network. */
@@ -84,6 +87,7 @@ export function TransactionDecoder({
     if (!request) return;
     setText(request.txid);
     void submit(request.txid);
+    onRequestHandled?.();
   }, [request?.n]);
 
   return (

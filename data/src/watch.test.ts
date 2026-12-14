@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createMempoolCache } from "./mempoolCache";
 import { createMempoolSpaceFeeMarket } from "./mempoolSpaceFeeMarket";
 import { BLOCK_VSIZE, type FeeHistogram } from "./feeMarket";
 import { type FeeMarketSource, type TxInfo, type WatchState, checkTxid, observeTransaction, watchTransaction } from "./watch";
@@ -62,7 +63,8 @@ describe("one look at a transaction", () => {
     const state = await observeTransaction(TXID, deps(source));
     expect(state).toMatchObject({ kind: "pending", feeRate: 2, effectiveRate: 2, firstSeen: 1_700_000_000, updatedAt: 7 });
     if (state.kind !== "pending") throw new Error();
-    expect(state.position.block).toBe(Math.floor((5 * MB - 140) / MB) + 1);
+    // 1 MB at 10 sat/vB is certainly ahead; half of the 4 MB bin at 2 sat/vB is counted: 3 MB ahead, so the fourth block.
+    expect(state.position).toMatchObject({ bytesAhead: 3 * MB, block: 4 });
     expect(state.nextBlockRate).toBe(10);
   });
 
@@ -277,5 +279,93 @@ describe("the mempool.space client, on recorded real responses", () => {
     expect(state).toMatchObject({ kind: "pending", effectiveRate: cpfp.effectiveFeePerVsize, firstSeen: times[0] });
     const done = await observeTransaction(txConfirmed.txid, { source, histogram: async () => [], now: () => 1 });
     expect(done).toMatchObject({ kind: "confirmed", confirmations: 980070 - txConfirmed.status.block_height + 1 });
+  });
+});
+
+describe("settled and stopped watches stay quiet", () => {
+  it("does not look again on refresh or unhide after stop", async () => {
+    const timers = manualTimers();
+    const fake = fakeSource({ tx: () => pending() });
+    const watch = watchTransaction(fake.source, TXID, () => {}, { ...timers });
+    await settle();
+    watch.stop();
+    watch.refresh();
+    watch.setHidden(true);
+    watch.setHidden(false);
+    await settle();
+    expect(fake.calls.tx).toBe(1);
+  });
+
+  it("does not look again once it has counted six confirmations, even when hidden at the time", async () => {
+    const timers = manualTimers();
+    const fake = fakeSource({ tx: () => confirmedAt(95), tip: 100 }); // six confirmations at once
+    const states: WatchState[] = [];
+    const watch = watchTransaction(fake.source, TXID, (s) => states.push(s), { ...timers });
+    await settle();
+    expect(states.at(-1)).toMatchObject({ kind: "confirmed", confirmations: 6 });
+    watch.refresh();
+    watch.setHidden(true);
+    watch.setHidden(false);
+    await settle();
+    expect(fake.calls.tx).toBe(1);
+    expect(timers.pending()).toEqual([]);
+  });
+
+  it("settles even if the sixth confirmation was found while the tab was hidden", async () => {
+    const timers = manualTimers();
+    let height = 100;
+    const fake = fakeSource({ tx: () => confirmedAt(height), tip: 100 });
+    const watch = watchTransaction(fake.source, TXID, () => {}, { ...timers });
+    await settle();
+    watch.setHidden(true);
+    height = 95;
+    watch.refresh(); // a look while hidden finds six confirmations
+    await settle();
+    const before = fake.calls.tx;
+    watch.setHidden(false); // unhiding must not look again
+    await settle();
+    expect(fake.calls.tx).toBe(before);
+  });
+
+  it("two watchers and a table can share one mempool snapshot", async () => {
+    const timers = manualTimers();
+    const fake = fakeSource({ tx: () => pending() });
+    const mempool = createMempoolCache(fake.source, 60_000, () => 0);
+    watchTransaction(fake.source, TXID, () => {}, { ...timers, mempool });
+    watchTransaction(fake.source, TXID, () => {}, { ...timers, mempool });
+    await mempool.get();
+    await settle();
+    expect(fake.calls.mempool).toBe(1);
+  });
+});
+
+describe("the shared mempool cache", () => {
+  const summary = (n: number) => ({ count: n, vsize: n, histogram: [] as FeeHistogram });
+
+  it("reuses a snapshot for the max age, then refreshes", async () => {
+    let clock = 0;
+    let n = 0;
+    const cache = createMempoolCache({ getMempool: async () => summary(++n) }, 60_000, () => clock);
+    expect((await cache.get()).count).toBe(1);
+    clock = 59_000;
+    expect((await cache.get()).count).toBe(1);
+    clock = 61_000;
+    expect((await cache.get()).count).toBe(2);
+  });
+
+  it("fetches again when forced, and shares one request between simultaneous callers", async () => {
+    let n = 0;
+    const cache = createMempoolCache({ getMempool: async () => (await settle(), summary(++n)) }, 60_000, () => 0);
+    const [a, b] = await Promise.all([cache.get(), cache.get()]);
+    expect([a.count, b.count, n]).toEqual([1, 1, 1]);
+    expect((await cache.get({ force: true })).count).toBe(2);
+  });
+
+  it("does not keep a failure", async () => {
+    let fail = true;
+    const cache = createMempoolCache({ getMempool: async () => (fail ? Promise.reject(new Error("429")) : summary(1)) }, 60_000, () => 0);
+    await expect(cache.get()).rejects.toThrow("429");
+    fail = false;
+    expect((await cache.get()).count).toBe(1);
   });
 });

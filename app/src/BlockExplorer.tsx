@@ -18,6 +18,7 @@ export function BlockExplorer({
   powLimitBits,
   refreshKey,
   request,
+  onRequestHandled,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
@@ -30,6 +31,8 @@ export function BlockExplorer({
   refreshKey?: number;
   /** Open this block (for example from the Fee market page). A new `n` means a new request. */
   request?: { hash: string; height: number; n: number } | null;
+  /** Called once the request has been acted on, so it is not replayed when this page is opened again. */
+  onRequestHandled?: () => void;
 }) {
   const [recent, setRecent] = useState<BlockSummary[] | null>(null);
   const [tip, setTip] = useState<number | null>(null);
@@ -71,7 +74,10 @@ export function BlockExplorer({
   }, [refreshKey]);
 
   useEffect(() => {
-    if (request) setTarget({ hash: request.hash, height: request.height });
+    if (request) {
+      setTarget({ hash: request.hash, height: request.height });
+      onRequestHandled?.();
+    }
   }, [request?.n]);
 
   /** Opens a block by hash, or by height (which needs one lookup to find the hash). */

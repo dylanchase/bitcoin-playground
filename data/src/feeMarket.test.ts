@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_VSIZE, type FeeHistogram, bytesAtOrAbove, feeBands, feeLevels, marketMood, queuePosition } from "./feeMarket";
+import { BLOCK_VSIZE, type FeeHistogram, bytesAtOrAbove, feeBands, feeLevels, marketMood, queuePosition, waitRange } from "./feeMarket";
 import mempool from "./fixtures/feeMarket/mempool.json";
 
 const realHistogram = mempool.fee_histogram as unknown as FeeHistogram;
@@ -7,35 +7,40 @@ const sum = (h: FeeHistogram) => h.reduce((n, [, v]) => n + v, 0);
 
 const MB = BLOCK_VSIZE;
 
-/** A hand-built congested market (labelled as such: the recorded real one is quiet). 1 block of 50 sat/vB, 1 of 10, 2 of 3, a lot at 1. */
-const congested: FeeHistogram = [
-  [50, MB],
-  [10, MB],
-  [3, 2 * MB],
-  [1, 5 * MB],
-];
+/** `vsize` bytes at `rate`, in bins of 50 kB like the real histogram. */
+const bins = (rate: number, vsize: number): [number, number][] => Array.from({ length: Math.round(vsize / 50_000) }, () => [rate, 50_000]);
+
+/** A hand-built congested market (labelled as such: the recorded real one is quiet). 1 block of 50 sat/vB, 1 of 10, 2 of 3, 5 at 1. */
+const congested: FeeHistogram = [...bins(50, MB), ...bins(10, MB), ...bins(3, 2 * MB), ...bins(1, 5 * MB)];
+const BIN = 50_000;
 
 describe("queue position", () => {
-  it("puts the best payer in the next block, with nothing ahead", () => {
-    expect(queuePosition(congested, 60)).toEqual({ bytesAhead: 0, block: 1, minutes: 10 });
+  it("puts the best payer in the next block, with at most half a bin ahead", () => {
+    expect(queuePosition(congested, 60)).toEqual({ bytesAhead: BIN / 2, block: 1, minutes: 10 });
   });
 
-  it("counts everything that pays at least as much as ahead", () => {
-    // At 10 sat/vB: the 50 sat/vB block and the 10 sat/vB bin itself are ahead (ties count as ahead).
-    expect(queuePosition(congested, 10)).toMatchObject({ bytesAhead: 2 * MB, block: 3, minutes: 30 });
-    expect(queuePosition(congested, 9.9)).toMatchObject({ bytesAhead: 2 * MB, block: 3 });
-    expect(queuePosition(congested, 3)).toMatchObject({ bytesAhead: 4 * MB, block: 5 });
-    expect(queuePosition(congested, 1)).toMatchObject({ bytesAhead: 9 * MB, block: 10 });
+  it("counts bins labelled above the rate as ahead, and half of the bin that contains it", () => {
+    // A bin's label is its lowest rate, so a payment at 10 sits somewhere inside the 10 bins, with the 50s certainly ahead.
+    expect(queuePosition(congested, 10)).toMatchObject({ bytesAhead: MB + BIN / 2, block: 2 });
+    expect(queuePosition(congested, 9.9)).toMatchObject({ bytesAhead: 2 * MB + BIN / 2, block: 3 });
+    expect(queuePosition(congested, 3)).toMatchObject({ bytesAhead: 2 * MB + BIN / 2, block: 3 });
+    expect(queuePosition(congested, 1)).toMatchObject({ bytesAhead: 4 * MB + BIN / 2, block: 5 });
   });
 
-  it("takes out the payment's own size when it is waiting itself", () => {
-    expect(queuePosition(congested, 50, 140)).toMatchObject({ bytesAhead: MB - 140, block: 1 });
-    expect(queuePosition(congested, 60, 140).bytesAhead).toBe(0);
+  it("puts everything ahead of a payment below every bin", () => {
+    expect(queuePosition(congested, 0.5)).toMatchObject({ bytesAhead: 9 * MB, block: 10 });
   });
 
   it("works with fractional rates and an empty mempool", () => {
-    expect(queuePosition([[0.14, 3 * MB]], 0.14, 150)).toMatchObject({ block: 3 });
+    // One 3 MB bin labelled 0.14: at 0.2 or 0.14 the payment is somewhere inside it (half ahead); at 0.1 all of it is ahead.
+    expect(queuePosition([[0.14, 3 * MB]], 0.2)).toMatchObject({ bytesAhead: 1.5 * MB, block: 2 });
+    expect(queuePosition([[0.14, 3 * MB]], 0.14)).toMatchObject({ bytesAhead: 1.5 * MB, block: 2 });
+    expect(queuePosition([[0.14, 3 * MB]], 0.1)).toMatchObject({ bytesAhead: 3 * MB, block: 4 });
     expect(queuePosition([], 5)).toEqual({ bytesAhead: 0, block: 1, minutes: 10 });
+  });
+
+  it("does not depend on the order of the bins", () => {
+    expect(queuePosition([...congested].reverse(), 3)).toEqual(queuePosition(congested, 3));
   });
 
   it("is monotone: paying more never puts you further back", () => {
@@ -45,6 +50,27 @@ describe("queue position", () => {
       expect(bytesAhead).toBeLessThanOrEqual(last);
       last = bytesAhead;
     }
+  });
+});
+
+describe("how long to the nth block", () => {
+  it("gives the exponential quantiles for the next block", () => {
+    // Time to the first block is exponential with mean 10 minutes: p-quantile = -10 ln(1 - p).
+    const r = waitRange(1);
+    expect(r.low).toBeCloseTo(-10 * Math.log(0.9), 3);
+    expect(r.high).toBeCloseTo(-10 * Math.log(0.1), 3);
+    expect(r.average).toBe(10);
+  });
+
+  it("brackets the average and narrows relative to it as blocks add up", () => {
+    for (const n of [1, 2, 3, 6, 12]) {
+      const r = waitRange(n);
+      expect(r.low).toBeLessThan(r.average);
+      expect(r.high).toBeGreaterThan(r.average);
+    }
+    const six = waitRange(6);
+    const one = waitRange(1);
+    expect((six.high - six.low) / six.average).toBeLessThan((one.high - one.low) / one.average);
   });
 });
 
@@ -69,8 +95,14 @@ describe("what a fee buys", () => {
     expect(feeLevels([[0, 5 * MB], [4, 0], [2, MB / 2]], [1])[0]).toMatchObject({ rate: 2, anyFee: true });
   });
 
-  it("handles an empty mempool", () => {
-    expect(feeLevels([], [1])[0]).toMatchObject({ rate: 0, anyFee: false, tooHigh: false });
+  it("says any fee works when the mempool is empty or holds only no-fee bins", () => {
+    expect(feeLevels([], [1])[0]).toMatchObject({ rate: 0, anyFee: true, tooHigh: false });
+    expect(feeLevels([[0, 5 * MB]], [1])[0]).toMatchObject({ anyFee: true, tooHigh: false });
+  });
+
+  it("treats bins with the same label as one step", () => {
+    // Half of the 3 sat/vB payments would fit in 3 blocks, but not all of them, so 3 is not enough.
+    expect(feeLevels([...bins(10, MB), ...bins(3, 2.5 * MB)], [3])[0]).toMatchObject({ rate: 10 });
   });
 });
 
@@ -123,6 +155,7 @@ describe("the real recorded mempool", () => {
 
   it("puts a payment at the very top in the next block", () => {
     expect(queuePosition(summary.histogram, 1000).block).toBe(1);
+    expect(queuePosition(summary.histogram, 1000).bytesAhead).toBeLessThan(100_000);
     expect(bytesAtOrAbove(summary.histogram, 0)).toBe(sum(realHistogram));
   });
 });
@@ -132,6 +165,6 @@ describe("market mood", () => {
     expect(marketMood({ histogram: congested, vsize: 9 * MB })).toMatchObject({ level: "busy", nextBlockRate: 50, waitingBlocks: 9 });
     expect(marketMood({ histogram: [[3, MB / 2]], vsize: MB / 2 }).level).toBe("moderate");
     expect(marketMood({ histogram: [[1.5, MB / 2]], vsize: MB / 2 }).level).toBe("quiet");
-    expect(marketMood({ histogram: [], vsize: 0 }).level).toBe("quiet");
+    expect(marketMood({ histogram: [], vsize: 0 })).toMatchObject({ level: "quiet", nextBlockRate: 0, waitingBlocks: 0 });
   });
 });

@@ -1,4 +1,5 @@
-import type { FeeLevel, MarketMood } from "@playground/data";
+import { waitRange, type FeeLevel, type MarketMood } from "@playground/data";
+import { formatBytes } from "../format";
 
 /** Plain-English text for the fee market page. Edit freely: this file is only words. */
 export const FEE_MARKET_INTRO =
@@ -42,16 +43,29 @@ export function moodHeadline(m: MarketMood): string {
   return "Fees are high right now: the line is competitive.";
 }
 
-export function moodDetail(m: MarketMood, mb: number): string {
-  const size = `About ${mb.toFixed(0)} MB of payments are waiting, roughly ${Math.max(1, Math.round(m.waitingBlocks))} block${Math.round(m.waitingBlocks) <= 1 ? "" : "s"}' worth.`;
+/** `vsize` is the virtual bytes waiting. */
+export function moodDetail(m: MarketMood, vsize: number): string {
+  if (vsize === 0) return "Nothing is waiting right now, so any payment that relays will be in the next block.";
+  const blocks = Math.round(m.waitingBlocks);
+  const worth = m.waitingBlocks < 0.5 ? "less than a block's worth" : blocks === 1 ? "about 1 block's worth" : `roughly ${blocks} blocks' worth`;
+  const size = `About ${formatBytes(vsize)} of payments are waiting, ${worth}.`;
+  if (m.waitingBlocks < 1) return `${size} It all fits in the next block, so any fee that the network accepts will do.`;
   if (m.level === "quiet") {
     return `${size} But most of them pay very little, so a slightly higher fee jumps the line. To be in the next block, pay at least ${formatRate(m.nextBlockRate)}.`;
   }
   return `${size} To be in the next block, pay at least ${formatRate(m.nextBlockRate)}.`;
 }
 
+/** "usually between 2 and 23 minutes": the middle 80% of how long the nth block takes. Blocks arrive at random. */
+export function formatRange(block: number): string {
+  const { low, high } = waitRange(block);
+  const f = (m: number) => (m < 90 ? `${Math.round(m)} minute${Math.round(m) === 1 ? "" : "s"}` : `${(m / 60).toFixed(1)} hours`);
+  return `usually between ${f(low)} and ${f(high)}`;
+}
+
 export function levelText(l: FeeLevel): string {
   if (l.tooHigh) return `No fee can promise it: even the best-paying group does not fit in ${l.blocks} block${l.blocks === 1 ? "" : "s"}.`;
+  if (l.anyFee && l.rate === 0) return "Any fee: nothing is waiting.";
   if (l.anyFee) return `Any fee: nothing is competing for these blocks (the lowest waiting is ${formatRate(l.rate)}).`;
   return `At least ${formatRate(l.rate)}`;
 }
@@ -60,7 +74,7 @@ export const WAIT_CAVEAT =
   "Blocks are found at random, ten minutes apart on average. A block can follow another within seconds, or take an hour. Treat every time here as an average, not a promise.";
 
 export const BARS_HELP =
-  "Each bar is how much is waiting at that fee rate. The next-block payments are at the top. The label on the right says which block each group would fill: block 1 is the next one found, block 2 the one after it, and so on.";
+  "Waiting payments are grouped in bins of about 50 kB, labelled by their lowest rate, so the top bar can include payments paying much more than its label. Each bar is how much is waiting at that fee rate. The next-block payments are at the top. The label on the right says which block each group would fill: block 1 is the next one found, block 2 the one after it, and so on.";
 
 export function blockRange(from: number, to: number): string {
   return from === to ? `block ${from}` : `blocks ${from} to ${to}`;

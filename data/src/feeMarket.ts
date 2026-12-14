@@ -13,7 +13,9 @@ export const MINUTES_PER_BLOCK = 10;
 
 /**
  * The mempool's fee histogram: pairs of [fee rate, virtual bytes], from the highest rate down. Each pair is a bin of
- * waiting transactions, so the position estimates are only as fine as the bins (a few percent of a block near the top).
+ * waiting transactions of about 50 kB, and the rate is the **lowest** in the bin, not the exact rate of everything in it.
+ * (Checked against live data: the top bin was labelled 3.25 sat/vB while the next block held payments up to 477 sat/vB, so
+ * those must sit in that top bin.) The position estimates are therefore only as fine as one bin, about 5% of a block.
  */
 export type FeeHistogram = readonly (readonly [rate: number, vsize: number])[];
 
@@ -27,7 +29,7 @@ export interface MempoolSummary {
 
 /** Everything that would be mined before a payment at `rate`, and so which block it lands in. */
 export interface QueuePosition {
-  /** Virtual bytes of payments that pay at least as much, other than this one. */
+  /** An estimate of the virtual bytes of payments that would be mined first (accurate to about half a bin, 25 kB). */
   bytesAhead: number;
   /** 1 means the next block, 2 the one after, and so on. */
   block: number;
@@ -35,7 +37,7 @@ export interface QueuePosition {
   minutes: number;
 }
 
-/** Virtual bytes of waiting payments paying `rate` or more. Ties count as ahead, so the estimate errs on the slow side. */
+/** Virtual bytes of waiting payments in bins labelled `rate` or higher. Every bin's label is its lowest rate, so this is exact for the bins it counts. */
 export function bytesAtOrAbove(histogram: FeeHistogram, rate: number): number {
   let total = 0;
   for (const [r, vsize] of histogram) if (r >= rate) total += vsize;
@@ -43,13 +45,51 @@ export function bytesAtOrAbove(histogram: FeeHistogram, rate: number): number {
 }
 
 /**
- * Where a payment paying `rate` sits in line. `ownVsize` is the payment's own size, taken out because it is counted in
- * the histogram when it is itself waiting.
+ * Where a payment paying `rate` sits in line. Bins labelled above `rate` are certainly ahead. The bin that contains `rate`
+ * (the first one labelled at or below it) holds payments both above and below, so half of it is counted. The payment's own
+ * size is not subtracted: it may or may not be in the histogram yet, and the half-bin error is larger than it anyway.
  */
-export function queuePosition(histogram: FeeHistogram, rate: number, ownVsize = 0): QueuePosition {
-  const bytesAhead = Math.max(0, bytesAtOrAbove(histogram, rate) - ownVsize);
+export function queuePosition(histogram: FeeHistogram, rate: number): QueuePosition {
+  let bytesAhead = 0;
+  let containing = false;
+  for (const [r, vsize] of [...histogram].sort((a, b) => b[0] - a[0])) {
+    if (r > rate) bytesAhead += vsize;
+    else if (!containing && vsize > 0) {
+      bytesAhead += vsize / 2;
+      containing = true;
+    }
+  }
   const block = Math.floor(bytesAhead / BLOCK_VSIZE) + 1;
   return { bytesAhead, block, minutes: block * MINUTES_PER_BLOCK };
+}
+
+/**
+ * How long until the nth block is found, as the 10th and 90th percentiles in minutes (so "usually between these", with
+ * the average as MINUTES_PER_BLOCK × n). Blocks are found at random, so the wait to the nth is Gamma-distributed: the
+ * chance that fewer than n blocks arrived by time t is a Poisson sum, solved here for t by bisection.
+ */
+export function waitRange(block: number): { low: number; high: number; average: number } {
+  const quantile = (p: number) => {
+    const cdf = (t: number) => {
+      const x = t / MINUTES_PER_BLOCK;
+      let term = Math.exp(-x);
+      let sum = term;
+      for (let k = 1; k < block; k++) {
+        term *= x / k;
+        sum += term;
+      }
+      return 1 - sum;
+    };
+    let lo = 0;
+    let hi = MINUTES_PER_BLOCK * (block + 10 * Math.sqrt(block) + 10);
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (cdf(mid) < p) lo = mid;
+      else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  return { low: quantile(0.1), high: quantile(0.9), average: block * MINUTES_PER_BLOCK };
 }
 
 export interface FeeLevel {
@@ -66,8 +106,10 @@ export interface FeeLevel {
 
 /** What fee rate gets a payment into the next 1, 3 or 6 blocks (about 10 minutes, 30 minutes, an hour). */
 export function feeLevels(histogram: FeeHistogram, targets: readonly number[] = [1, 3, 6]): FeeLevel[] {
-  const bins = [...histogram].filter(([, v]) => v > 0).sort((a, b) => b[0] - a[0]);
-  const positive = bins.filter(([r]) => r > 0);
+  // Bins sharing a label are one step: a rate is only reachable if everything labelled at or above it fits.
+  const byRate = new Map<number, number>();
+  for (const [r, v] of histogram) if (r > 0 && v > 0) byRate.set(r, (byRate.get(r) ?? 0) + v);
+  const positive = [...byRate].sort((a, b) => b[0] - a[0]);
   return targets.map((blocks) => {
     const capacity = blocks * BLOCK_VSIZE;
     let cumulative = 0;
@@ -78,7 +120,8 @@ export function feeLevels(histogram: FeeHistogram, targets: readonly number[] = 
       best = rate;
     }
     const minutes = blocks * MINUTES_PER_BLOCK;
-    if (best === null) return { blocks, minutes, rate: positive[0]?.[0] ?? 0, anyFee: false, tooHigh: positive.length > 0 };
+    if (positive.length === 0) return { blocks, minutes, rate: 0, anyFee: true, tooHigh: false };
+    if (best === null) return { blocks, minutes, rate: positive[0]![0], anyFee: false, tooHigh: true };
     const everything = best === positive[positive.length - 1]![0];
     return { blocks, minutes, rate: best, anyFee: everything, tooHigh: false };
   });

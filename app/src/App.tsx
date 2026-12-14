@@ -77,10 +77,11 @@ export function App() {
                 Decode a transaction
               </button>
             </nav>
-            {tool === "blocks" && <BlockExplorer mode={mode} setMode={setMode} onDecode={openTx} request={blockRequest} />}
+            {tool === "blocks" && <BlockExplorer mode={mode} setMode={setMode} onDecode={openTx} request={blockRequest} onRequestHandled={() => setBlockRequest(null)} />}
             {tool === "fees" && (
               <FeeMarket
                 request={watchRequest}
+                onRequestHandled={() => setWatchRequest(null)}
                 onDecode={openTx}
                 onOpenBlock={openBlock}
                 onOpenExperiments={() => {
@@ -90,7 +91,7 @@ export function App() {
               />
             )}
             {tool === "spend" && <SpendViewer />}
-            {tool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={txRequest} onWatch={watchTx} />}
+            {tool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={txRequest} onRequestHandled={() => setTxRequest(null)} onWatch={watchTx} />}
           </>
         ) : (
           <>
@@ -123,7 +124,7 @@ export function App() {
             {sandboxTool === "blocks" && (
               <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />
             )}
-            {sandboxTool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={sandboxTx} source={sandboxSource} />}
+            {sandboxTool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={sandboxTx} onRequestHandled={() => setSandboxTx(null)} source={sandboxSource} />}
             {sandboxTool === "lab" && <ScriptLab />}
           </>
         )}

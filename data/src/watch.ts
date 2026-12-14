@@ -1,4 +1,5 @@
 import { type FeeHistogram, type MempoolSummary, type QueuePosition, feeLevels, queuePosition } from "./feeMarket";
+import { type MempoolCache, createMempoolCache } from "./mempoolCache";
 
 /** What the watcher needs from a source of live network data. mempool.space implements it (see mempoolSpaceFeeMarket.ts). */
 export interface FeeMarketSource {
@@ -81,7 +82,7 @@ export async function observeTransaction(txid: string, deps: Observe): Promise<W
   const [effective, histogram] = await Promise.all([source.getEffectiveFeeRate(txid).catch(() => null), deps.histogram()]);
   const effectiveRate = effective ?? feeRate;
   const firstSeen = deps.previous?.kind === "pending" ? deps.previous.firstSeen : await source.getFirstSeen(txid).catch(() => null);
-  return { kind: "pending", info, feeRate, effectiveRate, position: queuePosition(histogram, effectiveRate, info.vsize), nextBlockRate: feeLevels(histogram, [1])[0]!.rate, firstSeen, updatedAt: now() };
+  return { kind: "pending", info, feeRate, effectiveRate, position: queuePosition(histogram, effectiveRate), nextBlockRate: feeLevels(histogram, [1])[0]!.rate, firstSeen, updatedAt: now() };
 }
 
 export interface WatchOptions {
@@ -89,8 +90,8 @@ export interface WatchOptions {
   intervalMs?: number;
   /** How often to look while counting confirmations. Default 60 seconds. */
   confirmedIntervalMs?: number;
-  /** The fee histogram is shared and refreshed at most this often. Default 60 seconds. */
-  histogramMaxAgeMs?: number;
+  /** The shared mempool snapshot, so a page showing both the fee table and a watch uses one. Default: a private one that is reused for 60 seconds. */
+  mempool?: MempoolCache;
   /** Start paused (the tab is hidden). */
   hidden?: boolean;
   now?: () => number;
@@ -116,7 +117,6 @@ export function watchTransaction(source: FeeMarketSource, input: string, onState
   const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   const interval = options.intervalMs ?? 30_000;
   const confirmedInterval = options.confirmedIntervalMs ?? 60_000;
-  const histogramMaxAge = options.histogramMaxAgeMs ?? 60_000;
 
   const txid = checkTxid(input);
   if (txid === null) {
@@ -129,16 +129,13 @@ export function watchTransaction(source: FeeMarketSource, input: string, onState
   let running = false;
   let timer: unknown = null;
   let state: WatchState = { kind: "checking" };
-  let cached: { at: number; value: FeeHistogram } | null = null;
+  /** Nothing more to learn: stop looking, and ignore refresh and unhiding. */
+  let settled = false;
+  const mempool = options.mempool ?? createMempoolCache(source, 60_000, now);
 
   onState(state);
 
-  const histogram = async () => {
-    if (cached && now() - cached.at < histogramMaxAge) return cached.value;
-    const summary = await source.getMempool();
-    cached = { at: now(), value: summary.histogram };
-    return cached.value;
-  };
+  const histogram = async () => (await mempool.get()).histogram;
 
   const cancel = () => {
     if (timer !== null) clearTimer(timer);
@@ -147,14 +144,14 @@ export function watchTransaction(source: FeeMarketSource, input: string, onState
 
   const schedule = () => {
     cancel();
-    if (stopped || hidden) return;
-    if (state.kind === "confirmed" && state.confirmations >= CONFIRMATIONS_SHOWN) return;
+    if (state.kind === "confirmed" && state.confirmations >= CONFIRMATIONS_SHOWN) settled = true;
+    if (stopped || hidden || settled) return;
     timer = setTimer(() => void look(), state.kind === "confirmed" ? confirmedInterval : interval);
   };
 
   const look = async () => {
     cancel();
-    if (stopped || running) return;
+    if (stopped || settled || running) return;
     running = true;
     try {
       state = await observeTransaction(txid, { source, histogram, now, previous: state });
@@ -181,7 +178,7 @@ export function watchTransaction(source: FeeMarketSource, input: string, onState
     setHidden(h) {
       hidden = h;
       if (h) cancel();
-      else if (!stopped) void look();
+      else void look();
     },
   };
 }
