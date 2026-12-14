@@ -1,0 +1,333 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  CONFIRMATIONS_SHOWN,
+  checkTxid,
+  createMempoolSpaceFeeMarket,
+  feeBands,
+  feeLevels,
+  marketMood,
+  watchTransaction,
+  type MempoolSummary,
+  type WatchState,
+} from "@playground/data";
+import {
+  BARS_HELP,
+  blockRange,
+  FEE_GLOSSARY,
+  FEE_MARKET_INTRO,
+  formatRate,
+  formatWait,
+  levelText,
+  moodDetail,
+  moodHeadline,
+  pendingText,
+  RAISE_FEE_HELP,
+  SIX_CONFIRMATIONS,
+  WAIT_CAVEAT,
+  WATCH_INTRO,
+  WATCH_MISSING,
+} from "./content/feeMarket";
+import { formatBytes, formatTime, shortHex, timeAgo } from "./format";
+
+const market = createMempoolSpaceFeeMarket();
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const REFRESH_MS = 60_000;
+
+/** Is the tab on screen? Slow polling should not run in a background tab. */
+function useVisible(): boolean {
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const on = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  return visible;
+}
+
+export function FeeMarket({
+  request,
+  onDecode,
+  onOpenBlock,
+  onOpenExperiments,
+}: {
+  /** Start watching this payment (from the Decode page). A new `n` means a new request. */
+  request?: { txid: string; n: number } | null;
+  onDecode: (txid: string) => void;
+  onOpenBlock: (hash: string, height: number) => void;
+  onOpenExperiments: () => void;
+}) {
+  return (
+    <section>
+      <h2>Fee market</h2>
+      <p>{FEE_MARKET_INTRO}</p>
+      <WatchPanel request={request} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />
+      <FeeLevels />
+      <details className="glossary">
+        <summary>Words used on this page</summary>
+        <dl>
+          {FEE_GLOSSARY.map((g) => (
+            <div key={g.term} style={{ display: "contents" }}>
+              <dt>{g.term}</dt>
+              <dd>{g.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ what is waiting
+
+function FeeLevels() {
+  const visible = useVisible();
+  const [summary, setSummary] = useState<MempoolSummary | null>(null);
+  const [error, setError] = useState("");
+  const [loadedAt, setLoadedAt] = useState(0);
+
+  async function load() {
+    try {
+      setSummary(await market.getMempool());
+      setLoadedAt(Date.now());
+      setError("");
+    } catch (e) {
+      setError(`Could not load the mempool: ${message(e)}`);
+    }
+  }
+
+  useEffect(() => {
+    if (!visible) return;
+    void load();
+    const timer = setInterval(() => void load(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [visible]);
+
+  const bands = summary ? feeBands(summary.histogram) : [];
+  const widest = Math.max(1, ...bands.map((b) => b.vsize));
+  const levels = summary ? feeLevels(summary.histogram) : [];
+  const mood = summary ? marketMood(summary) : null;
+
+  return (
+    <>
+      <h3>What is waiting</h3>
+      {error && <p className="error">{error}</p>}
+      {!summary && !error && <p>Loading the mempool…</p>}
+      {summary && mood && (
+        <>
+          <div className={mood.level === "busy" ? "verdict bad" : mood.level === "moderate" ? "verdict unknown" : "verdict ok"}>
+            <strong>{moodHeadline(mood)}</strong> {moodDetail(mood, summary.vsize / 1_000_000)}
+          </div>
+
+          <h3>What a fee buys</h3>
+          <table className="fee-table">
+            <thead>
+              <tr>
+                <th>To be mined within</th>
+                <th>You need</th>
+              </tr>
+            </thead>
+            <tbody>
+              {levels.map((l) => (
+                <tr key={l.blocks}>
+                  <td>
+                    about {formatWait(l.minutes)} <small>({l.blocks} block{l.blocks === 1 ? "" : "s"})</small>
+                  </td>
+                  <td>{levelText(l)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small">{WAIT_CAVEAT}</p>
+
+          <h3>How much waits at each fee rate</h3>
+          <p className="small">{BARS_HELP}</p>
+          <div className="fee-bars" role="list" aria-label="Waiting payments by fee rate">
+            {bands.map((b) => (
+              <div className="fee-bar-row" role="listitem" key={b.from}>
+                <span className="fee-bar-label">{b.to === null ? `${b.from}+` : `${b.from} to ${b.to}`}</span>
+                <span className="fee-bar-track">
+                  <span className="fee-bar" style={{ width: `${(b.vsize / widest) * 100}%` }} />
+                </span>
+                <span className="fee-bar-size">{b.vsize === 0 ? "none" : formatBytes(b.vsize)}</span>
+                <span className="fee-bar-block">{b.vsize === 0 ? "" : blockRange(b.fromBlock, b.toBlock)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="small">
+            Fee rate in sat/vB. {summary.count.toLocaleString("en-US")} payments waiting. Updated {timeAgo(loadedAt / 1000)}, then every minute while this page is open.{" "}
+            <button onClick={() => void load()}>Refresh</button>
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ watching a payment
+
+/** Watches a payment while the page is open and visible, and sets the tab title when it is confirmed. */
+function useWatch(txid: string | null): { state: WatchState | null; refresh: () => void } {
+  const [state, setState] = useState<WatchState | null>(null);
+  const watchRef = useRef<ReturnType<typeof watchTransaction> | null>(null);
+
+  useEffect(() => {
+    setState(null);
+    if (!txid) return;
+    const watch = watchTransaction(market, txid, setState, { hidden: document.hidden });
+    watchRef.current = watch;
+    const onVisibility = () => watch.setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      watch.stop();
+      watchRef.current = null;
+    };
+  }, [txid]);
+
+  const confirmed = state?.kind === "confirmed";
+  useEffect(() => {
+    if (!confirmed) return;
+    const old = document.title;
+    document.title = "✓ Confirmed · Bitcoin Playground";
+    return () => {
+      document.title = old;
+    };
+  }, [confirmed]);
+
+  return { state, refresh: () => watchRef.current?.refresh() };
+}
+
+function WatchPanel({ request, onDecode, onOpenBlock, onOpenExperiments }: { request?: { txid: string; n: number } | null; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+  const [text, setText] = useState("");
+  const [txid, setTxid] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
+  const { state, refresh } = useWatch(txid);
+
+  const start = (input: string) => {
+    const id = checkTxid(input);
+    if (!id) {
+      setProblem("A transaction id is 64 characters, using only 0-9 and a-f.");
+      return;
+    }
+    setProblem("");
+    setText(id);
+    setTxid(id);
+  };
+
+  useEffect(() => {
+    if (request) start(request.txid);
+  }, [request?.n]);
+
+  return (
+    <>
+      <h3>Watch a payment</h3>
+      <p>{WATCH_INTRO}</p>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim() === txid) refresh();
+          else start(text);
+        }}
+      >
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="A transaction id" spellCheck={false} aria-label="Transaction id to watch" />
+        <button type="submit">Watch</button>
+        {txid && (
+          <button
+            type="button"
+            onClick={() => {
+              setTxid(null);
+              setText("");
+            }}
+          >
+            Stop
+          </button>
+        )}
+      </form>
+      {problem && <p className="error">{problem}</p>}
+      {state && txid && <WatchStatus state={state} txid={txid} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />}
+    </>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function WatchStatus({ state, txid, onDecode, onOpenBlock, onOpenExperiments }: { state: WatchState; txid: string; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+  const updated = (t: number) => <p className="small">Checked {timeAgo(t / 1000)}. It checks again by itself.</p>;
+  const decode = <button onClick={() => onDecode(txid)}>Decode this transaction</button>;
+
+  if (state.kind === "checking") return <p>Looking for the payment…</p>;
+  if (state.kind === "invalid") return <p className="error">{state.reason}</p>;
+  if (state.kind === "error") return <p className="error">Could not reach the network: {state.message}. Trying again soon.</p>;
+
+  if (state.kind === "missing") {
+    return (
+      <div className="card">
+        <p className="big">Not found</p>
+        <p>{WATCH_MISSING}</p>
+        {state.replacedBy && (
+          <p>
+            It <strong>was replaced</strong> by <code>{shortHex(state.replacedBy)}</code>. <button onClick={() => onDecode(state.replacedBy!)}>Decode the replacement</button>
+          </p>
+        )}
+        {updated(state.updatedAt)}
+      </div>
+    );
+  }
+
+  if (state.kind === "confirmed") {
+    const done = state.confirmations >= CONFIRMATIONS_SHOWN;
+    return (
+      <div className="card verdict ok">
+        <p className="big">✓ Confirmed in block {state.height.toLocaleString("en-US")}</p>
+        <dl className="observations">
+          <Fact label="Confirmations">
+            {done ? `${CONFIRMATIONS_SHOWN} or more` : state.confirmations}
+          </Fact>
+          <Fact label="Mined at">{formatTime(state.time)}</Fact>
+          <Fact label="Block">
+            <button onClick={() => onOpenBlock(state.hash, state.height)}>Open block {state.height.toLocaleString("en-US")}</button>
+          </Fact>
+          <Fact label="Fee paid">
+            {state.info.fee.toLocaleString("en-US")} sat, {formatRate(state.info.fee / state.info.vsize)}
+          </Fact>
+        </dl>
+        {done ? <p>{SIX_CONFIRMATIONS}</p> : <p className="small">Counting confirmations as new blocks arrive; it stops at {CONFIRMATIONS_SHOWN}.</p>}
+        {decode}
+        {!done && updated(state.updatedAt)}
+      </div>
+    );
+  }
+
+  const { info, feeRate, effectiveRate, position, firstSeen, nextBlockRate } = state;
+  const helped = Math.abs(effectiveRate - feeRate) / feeRate > 0.01;
+  return (
+    <div className="card">
+      <p className="big">Waiting to be mined</p>
+      <p>
+        <strong>{pendingText(position.block)}</strong> Expect it in about {formatWait(position.minutes)}, on average.
+      </p>
+      <dl className="observations">
+        <Fact label="Fee">
+          {info.fee.toLocaleString("en-US")} sat for {info.vsize.toLocaleString("en-US", { maximumFractionDigits: 2 })} vB: {formatRate(feeRate)}
+        </Fact>
+        {helped && <Fact label="Effective rate">{formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.</Fact>}
+        <Fact label="Ahead of it">{position.bytesAhead === 0 ? "nothing" : formatBytes(Math.round(position.bytesAhead)) + " of payments at the same or a higher rate"}</Fact>
+        <Fact label="Next block needs">{position.block === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
+        {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
+      </dl>
+      <p className="small">{WAIT_CAVEAT}</p>
+      {position.block > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={onOpenExperiments}>Open the experiments</button></p>}
+      {decode}
+      {updated(state.updatedAt)}
+    </div>
+  );
+}
+

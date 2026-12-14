@@ -4,6 +4,7 @@ import {
   hexToBytes,
   isCoinbase,
   parseTransactionWithSpans,
+  txid as transactionId,
   type PrevOutput,
 } from "@playground/engine";
 import { DECODE_SAMPLES } from "./samples";
@@ -20,6 +21,7 @@ export function TransactionDecoder({
   setMode,
   request,
   source = publicSource,
+  onWatch,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
@@ -27,6 +29,8 @@ export function TransactionDecoder({
   request?: { txid: string; n: number } | null;
   /** Which chain to look transactions up on. The public one by default. */
   source?: ChainSource;
+  /** Follow this payment on the Fee market page. Only offered for the public network. */
+  onWatch?: (txid: string) => void;
 }) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
@@ -129,6 +133,11 @@ export function TransactionDecoder({
 
       {decoded && (
         <>
+          {onWatch && (
+            <p className="small">
+              Is it still unconfirmed? <button onClick={() => onWatch(transactionId(decoded.tx))}>Watch it</button> to see where it sits in line and when it is mined.
+            </p>
+          )}
           <ViewToggle mode={mode} onChange={setMode} />
           <TransactionView
             decoded={decoded}

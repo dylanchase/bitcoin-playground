@@ -1,0 +1,84 @@
+import type { FeeLevel, MarketMood } from "@playground/data";
+
+/** Plain-English text for the fee market page. Edit freely: this file is only words. */
+export const FEE_MARKET_INTRO =
+  "Every payment waiting to be mined offers a fee, and miners fill each block with the best-paying ones first. So how long you wait depends on one number: your fee rate, the fee divided by the payment's size. This page shows what is waiting right now, and lets you follow your own payment through the line.";
+
+export const FEE_GLOSSARY: { term: string; text: string }[] = [
+  {
+    term: "Mempool",
+    text: "The waiting room. A node keeps every valid payment it has heard about that is not in a block yet. There is no single mempool: each node has its own, and they differ a little. These numbers come from one well-connected one.",
+  },
+  {
+    term: "Fee rate (sat/vB)",
+    text: "Fees are charged by size, not by amount. The fee rate is the fee in satoshis (a hundred-millionth of a bitcoin) divided by the size in virtual bytes. Sending a fortune costs the same as sending a coffee if the transactions are the same size.",
+  },
+  {
+    term: "Virtual byte (vB)",
+    text: "A measure of size that counts signature data at a discount (this is SegWit). A block has room for about a million of them, so a typical payment of 140 vB means roughly 7,000 payments fit in a block.",
+  },
+  {
+    term: "Effective fee rate",
+    text: "If a payment depends on another one that is still waiting, miners judge the two together. The effective rate is the fee of both divided by the size of both, and it is the one that decides when the payment is mined.",
+  },
+  {
+    term: "Confirmations",
+    text: "A payment with one confirmation is in the latest block. Each block built on top of that adds one more, and each makes it much harder to undo. Six is the traditional number to wait for large amounts.",
+  },
+];
+
+const rate = (r: number) => (r < 1 ? r.toFixed(2) : r < 10 ? r.toFixed(1) : String(Math.round(r)));
+export const formatRate = (r: number) => `${rate(r)} sat/vB`;
+
+export function formatWait(minutes: number): string {
+  if (minutes < 60) return `${minutes} minutes`;
+  const h = minutes / 60;
+  return Number.isInteger(h) ? `${h} hour${h === 1 ? "" : "s"}` : `about ${h.toFixed(1)} hours`;
+}
+
+export function moodHeadline(m: MarketMood): string {
+  if (m.level === "quiet") return "Fees are very low right now.";
+  if (m.level === "moderate") return "Fees are moderate right now.";
+  return "Fees are high right now: the line is competitive.";
+}
+
+export function moodDetail(m: MarketMood, mb: number): string {
+  const size = `About ${mb.toFixed(0)} MB of payments are waiting, roughly ${Math.max(1, Math.round(m.waitingBlocks))} block${Math.round(m.waitingBlocks) <= 1 ? "" : "s"}' worth.`;
+  if (m.level === "quiet") {
+    return `${size} But most of them pay very little, so a slightly higher fee jumps the line. To be in the next block, pay at least ${formatRate(m.nextBlockRate)}.`;
+  }
+  return `${size} To be in the next block, pay at least ${formatRate(m.nextBlockRate)}.`;
+}
+
+export function levelText(l: FeeLevel): string {
+  if (l.tooHigh) return `No fee can promise it: even the best-paying group does not fit in ${l.blocks} block${l.blocks === 1 ? "" : "s"}.`;
+  if (l.anyFee) return `Any fee: nothing is competing for these blocks (the lowest waiting is ${formatRate(l.rate)}).`;
+  return `At least ${formatRate(l.rate)}`;
+}
+
+export const WAIT_CAVEAT =
+  "Blocks are found at random, ten minutes apart on average. A block can follow another within seconds, or take an hour. Treat every time here as an average, not a promise.";
+
+export const BARS_HELP =
+  "Each bar is how much is waiting at that fee rate. The next-block payments are at the top. The label on the right says which block each group would fill: block 1 is the next one found, block 2 the one after it, and so on.";
+
+export function blockRange(from: number, to: number): string {
+  return from === to ? `block ${from}` : `blocks ${from} to ${to}`;
+}
+
+export const WATCH_INTRO =
+  "Paste the id of a payment you made, or any unconfirmed one. This page checks the network every 30 seconds, tells you where the payment sits in the line and about when it should be mined, and tells you when it is. You can switch to another browser tab and leave this one open: its title changes when the payment is confirmed. (Switching to another page of this site stops the watching.)";
+
+export const WATCH_MISSING =
+  "The network does not know this payment. Either it has not reached this node yet (wait a few seconds and check again), it was replaced by a version paying more, or it was dropped, for example because its fee was too low for too long. Nothing is lost: a dropped or replaced payment never happened, and the coins are still in the wallet that held them.";
+
+export function pendingText(block: number): string {
+  if (block === 1) return "It is in line for the next block.";
+  return `It is in line for block ${block}: ${block - 1} full block${block === 2 ? "" : "s"} of better-paying payments are ahead of it.`;
+}
+
+export const RAISE_FEE_HELP =
+  "If it is taking too long, the sender can replace it with a version that pays more (replace-by-fee), or the receiver can pay a high fee on a second payment that spends the first one's output, so that miners take both. You can try the first in the sandbox: it is the 'stuck transaction' experiment.";
+
+export const SIX_CONFIRMATIONS =
+  "Six confirmations means six blocks were built on top of the one holding this payment. Undoing it would mean redoing all that work, which is why people wait for several confirmations before treating a large payment as final.";

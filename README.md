@@ -16,6 +16,9 @@ is a course: you click, change something, and watch what the network does.
   coinbase and subsidy, the SegWit witness commitment, and that the difficulty is the one the
   rules require at that height. A merkle tree and proof walk-through shows how a transaction is
   tied to the block header.
+- **Fee market.** What is waiting to be mined at each fee rate, what fee gets you into the next block or
+  within an hour, and a **watch** for your own payment: where it sits in line, about when it should be
+  mined, and a live confirmation count (checked slowly, every 30 seconds, and only while the tab is visible).
 - **Decode a transaction.** Paste a txid or raw hex. Three levels: plain English, every field, and
   the actual bytes with hover explanations.
 - **Step through a spend.** Watch the script of any input run one opcode at a time, with the stack
