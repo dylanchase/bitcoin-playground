@@ -74,7 +74,8 @@ They exist only for experiments. Never send real bitcoin to a sandbox address.
 ## Roadmap
 
 See [docs/PLAN.md](docs/PLAN.md) for the milestones, design decisions and open questions.
-What is left: a live mempool and fee-market view, and connecting a real regtest `bitcoind`.
+What is left: a live fee-market view and more real-network tools (tickets #1 to #5). Decisions are recorded in
+[docs/adr/](docs/adr/).
 
 ## License
 

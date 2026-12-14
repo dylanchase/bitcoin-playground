@@ -60,7 +60,7 @@ Done and tested against real mainnet transactions (694 engine tests, 135 sim tes
   each 2016-block boundary), checked against 8 real retarget periods and 4 real header pairs.
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: the live mempool and fee market view, and a connection to a real bitcoind (M8).
+Not built: the live fee-market work (M8, issues #1 to #5). A real `bitcoind` connection is deliberately left out (ADR 0001).
 Known gaps are listed in `docs/CORE_VECTORS.md` (for example lax DER for pre-2015 signatures).
 
 ## Milestones
@@ -203,9 +203,10 @@ BIP340 Schnorr signatures, BIP341 key-path spends, tapscript (BIP342),
 
 ### M8. Live mempool and fee market
 
-Projected blocks, fee histogram, live updates, "fork this transaction into my
-sandbox". Beyond this: optional connection to a real regtest `bitcoind` as another
-`ChainSource`, for the developer audience. **Confirmed as a goal.** See the `ChainSource` note under decision 7.
+Scoped into five tickets (specs in `docs/specs/`): fee levels and watch-a-transaction (#1), interesting
+transactions including recent replacements (#2), teaching full RBF (#3), recreate a real stuck transaction in the
+sandbox (#4), and child-pays-for-parent (#5). The projected-blocks picture is deliberately not built, to avoid copying
+mempool.space. A real regtest `bitcoind` connection was dropped: see `docs/adr/0001-no-real-node-connection.md`.
 
 ## Order at a glance
 
@@ -263,10 +264,9 @@ Recommendation: public mempool.space API at first, behind `ChainSource` so it
 can be swapped for your own node or another Esplora instance. Cache aggressively
 and be gentle with requests.
 
-Since a real regtest `bitcoind` is now a goal (M8), design `ChainSource` so a
-node's RPC could implement it too. That means it needs *write* methods (broadcast
-a transaction, mine a block on regtest) and richer mempool entries (fee, vsize),
-not only today's read-only methods. Extend the interface in M4, not before.
+*Update (ADR 0001):* the real-node goal was dropped, so `ChainSource` keeps its small read-only shape. The write
+methods once planned (broadcast, mine) are not being added. It is still neutral enough that a node source could be
+added later.
 
 ## Testing strategy
 
@@ -291,7 +291,7 @@ not only today's read-only methods. Extend the interface in M4, not before.
 ## Decided with the author
 
 - **Learning priority: scripts and signatures.** Reflected in the milestone order above.
-- **Real node path:** yes. A connection to a real regtest `bitcoind` is a goal (M8).
+- **Real node path:** ~~yes~~ **dropped** (ADR 0001, 2026-12-13): not worth it for a beginner-focused site; a developer tool would be a separate project.
 - **Beginner copy:** Claude writes the first drafts; the author reviews and edits.
   Keep copy in a few content files (one per topic), separate from components, so it
   is easy to review as plain text.
