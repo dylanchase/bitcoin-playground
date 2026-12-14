@@ -13,10 +13,11 @@ import {
 } from "@playground/data";
 import {
   BARS_HELP,
+  aheadText,
   blockRange,
+  expectText,
   FEE_GLOSSARY,
   FEE_MARKET_INTRO,
-  formatRange,
   formatRate,
   formatWait,
   levelText,
@@ -90,12 +91,10 @@ function FeeLevels({ onOpenExperiments }: { onOpenExperiments: () => void }) {
   const visible = useVisible();
   const [summary, setSummary] = useState<MempoolSummary | null>(null);
   const [error, setError] = useState("");
-  const [loadedAt, setLoadedAt] = useState(0);
 
   async function load(force = false) {
     try {
       setSummary(await mempoolCache.get({ force }));
-      setLoadedAt(Date.now());
       setError("");
     } catch (e) {
       setError(`Could not load the mempool: ${message(e)}`);
@@ -164,7 +163,7 @@ function FeeLevels({ onOpenExperiments }: { onOpenExperiments: () => void }) {
             ))}
           </div>
           <p className="small">
-            Fee rate in sat/vB. {summary.count.toLocaleString("en-US")} payments waiting. Updated {timeAgo(loadedAt / 1000)}, then every minute while this page is open.{" "}
+            Fee rate in sat/vB. {summary.count.toLocaleString("en-US")} payments waiting. Updated {timeAgo((summary.fetchedAt ?? Date.now()) / 1000)}, then every minute while this page is open.{" "}
             <button onClick={() => void load(true)}>Refresh</button>
           </p>
         </>
@@ -329,19 +328,19 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
     <div className="card">
       <p className="big">Waiting to be mined</p>
       <p>
-        <strong>{pendingText(position.block)}</strong> Expect it in about {formatWait(position.minutes)} on average: {formatRange(position.block)}.
+        <strong>{pendingText(position)}</strong> {expectText(position)}
       </p>
       <dl className="observations">
         <Fact label="Fee">
           {info.fee.toLocaleString("en-US")} sat for {info.vsize.toLocaleString("en-US", { maximumFractionDigits: 2 })} vB: {formatRate(feeRate)}
         </Fact>
         {helped && <Fact label="Effective rate">{formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.</Fact>}
-        <Fact label="Ahead of it">{position.bytesAhead === 0 ? "nothing" : `about ${formatBytes(Math.round(position.bytesAhead))} of payments paying more or the same (an estimate, good to about 25 kB)`}</Fact>
-        <Fact label="Next block needs">{position.block === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
+        <Fact label="Ahead of it">{aheadText(position)}</Fact>
+        <Fact label="Next block needs">{position.lastBlock === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
         {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
       </dl>
       <p className="small">{WAIT_CAVEAT}</p>
-      {position.block > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={onOpenExperiments}>Open the experiments</button></p>}
+      {position.lastBlock > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={onOpenExperiments}>Open the experiments</button></p>}
       {decode}
       {updated(state.updatedAt)}
     </div>

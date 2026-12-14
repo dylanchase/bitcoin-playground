@@ -13,9 +13,10 @@ export const MINUTES_PER_BLOCK = 10;
 
 /**
  * The mempool's fee histogram: pairs of [fee rate, virtual bytes], from the highest rate down. Each pair is a bin of
- * waiting transactions of about 50 kB, and the rate is the **lowest** in the bin, not the exact rate of everything in it.
- * (Checked against live data: the top bin was labelled 3.25 sat/vB while the next block held payments up to 477 sat/vB, so
- * those must sit in that top bin.) The position estimates are therefore only as fine as one bin, about 5% of a block.
+ * waiting transactions, and the rate is the **lowest** in the bin, not the exact rate of everything in it. (Checked against
+ * live data: the top bin was labelled 3.25 sat/vB while the next block held payments up to 477 sat/vB, so those must sit in
+ * that top bin.) Bins are about 50 kB near the top of the queue but can be many megabytes at the bottom: in a quiet market
+ * one bin held 14.7 MB at 0.12 sat/vB. A payment inside such a bin can be anywhere in it, and this data cannot say where.
  */
 export type FeeHistogram = readonly (readonly [rate: number, vsize: number])[];
 
@@ -25,15 +26,25 @@ export interface MempoolSummary {
   /** Virtual bytes waiting. */
   vsize: number;
   histogram: FeeHistogram;
+  /** When this snapshot was fetched, in milliseconds since 1970. Set by the cache, so a reused snapshot keeps its true age. */
+  fetchedAt?: number;
 }
 
 /** Everything that would be mined before a payment at `rate`, and so which block it lands in. */
 export interface QueuePosition {
-  /** An estimate of the virtual bytes of payments that would be mined first (accurate to about half a bin, 25 kB). */
+  /** The middle estimate of virtual bytes of payments that would be mined first. */
   bytesAhead: number;
-  /** 1 means the next block, 2 the one after, and so on. */
+  /** The fewest and most that could be ahead: the bins certainly ahead, and those plus the whole bin that contains the rate. */
+  bytesAheadMin: number;
+  bytesAheadMax: number;
+  /** Half the size of the containing bin: how far `bytesAhead` could be off (0 when the rate is clear of every bin). */
+  uncertainty: number;
+  /** The middle estimate: 1 means the next block, 2 the one after, and so on. */
   block: number;
-  /** The average wait until that block is found. A guide, not a promise. */
+  /** The earliest and latest block it could be in. They differ when the containing bin spans blocks. */
+  firstBlock: number;
+  lastBlock: number;
+  /** The average wait until `block`. A guide, not a promise. */
   minutes: number;
 }
 
@@ -46,21 +57,36 @@ export function bytesAtOrAbove(histogram: FeeHistogram, rate: number): number {
 
 /**
  * Where a payment paying `rate` sits in line. Bins labelled above `rate` are certainly ahead. The bin that contains `rate`
- * (the first one labelled at or below it) holds payments both above and below, so half of it is counted. The payment's own
- * size is not subtracted: it may or may not be in the histogram yet, and the half-bin error is larger than it anyway.
+ * (the first one labelled at or below it) holds payments both above and below, so the answer is a range: from none of that
+ * bin ahead to all of it, with half as the middle estimate. A 50 kB bin makes that range negligible; a 14 MB bin spans about
+ * fourteen blocks, and the range says so. The payment's own size is not subtracted: it may or may not be in the histogram yet.
  */
 export function queuePosition(histogram: FeeHistogram, rate: number): QueuePosition {
-  let bytesAhead = 0;
-  let containing = false;
+  let certain = 0;
+  let containingSize = 0;
+  let found = false;
   for (const [r, vsize] of [...histogram].sort((a, b) => b[0] - a[0])) {
-    if (r > rate) bytesAhead += vsize;
-    else if (!containing && vsize > 0) {
-      bytesAhead += vsize / 2;
-      containing = true;
+    if (r > rate) certain += vsize;
+    else if (!found && vsize > 0) {
+      containingSize = vsize;
+      found = true;
     }
   }
-  const block = Math.floor(bytesAhead / BLOCK_VSIZE) + 1;
-  return { bytesAhead, block, minutes: block * MINUTES_PER_BLOCK };
+  const blockOf = (bytes: number) => Math.floor(bytes / BLOCK_VSIZE) + 1;
+  const bytesAhead = certain + containingSize / 2;
+  const bytesAheadMax = certain + containingSize;
+  const block = blockOf(bytesAhead);
+  return {
+    bytesAhead,
+    bytesAheadMin: certain,
+    bytesAheadMax,
+    uncertainty: containingSize / 2,
+    block,
+    firstBlock: blockOf(certain),
+    // The last byte of the bin is at max - 1: a bin that ends exactly on a block boundary does not reach the next block.
+    lastBlock: blockOf(Math.max(certain, bytesAheadMax - 1)),
+    minutes: block * MINUTES_PER_BLOCK,
+  };
 }
 
 /**

@@ -16,7 +16,7 @@ const BIN = 50_000;
 
 describe("queue position", () => {
   it("puts the best payer in the next block, with at most half a bin ahead", () => {
-    expect(queuePosition(congested, 60)).toEqual({ bytesAhead: BIN / 2, block: 1, minutes: 10 });
+    expect(queuePosition(congested, 60)).toMatchObject({ bytesAhead: BIN / 2, uncertainty: BIN / 2, block: 1, firstBlock: 1, lastBlock: 1, minutes: 10 });
   });
 
   it("counts bins labelled above the rate as ahead, and half of the bin that contains it", () => {
@@ -36,7 +36,36 @@ describe("queue position", () => {
     expect(queuePosition([[0.14, 3 * MB]], 0.2)).toMatchObject({ bytesAhead: 1.5 * MB, block: 2 });
     expect(queuePosition([[0.14, 3 * MB]], 0.14)).toMatchObject({ bytesAhead: 1.5 * MB, block: 2 });
     expect(queuePosition([[0.14, 3 * MB]], 0.1)).toMatchObject({ bytesAhead: 3 * MB, block: 4 });
-    expect(queuePosition([], 5)).toEqual({ bytesAhead: 0, block: 1, minutes: 10 });
+    expect(queuePosition([], 5)).toMatchObject({ bytesAhead: 0, uncertainty: 0, block: 1, firstBlock: 1, lastBlock: 1, minutes: 10 });
+  });
+
+  it("is certain when the rate is clear of every bin", () => {
+    const p = queuePosition(congested, 0.5);
+    expect([p.bytesAheadMin, p.bytesAheadMax, p.uncertainty, p.firstBlock, p.lastBlock]).toEqual([9 * MB, 9 * MB, 0, 10, 10]);
+  });
+
+  it("gives a range when the payment sits inside a bin that spans many blocks", () => {
+    // The quiet real market had 14.7 MB at 0.12 sat/vB in one bin. A payment inside it could be anywhere in 15 blocks.
+    const p = queuePosition([[0.12, 14.7 * MB]], 0.12);
+    expect(p).toMatchObject({ bytesAheadMin: 0, bytesAheadMax: 14.7 * MB, uncertainty: 7.35 * MB, firstBlock: 1, lastBlock: 15, block: 8 });
+    // Bins above it shift the whole range back.
+    const behind = queuePosition([...bins(5, 2 * MB), [0.12, 14.7 * MB]], 0.12);
+    expect(behind).toMatchObject({ bytesAheadMin: 2 * MB, firstBlock: 3, lastBlock: 17, uncertainty: 7.35 * MB });
+  });
+
+  it("does not spill into the next block when a bin ends exactly on a boundary", () => {
+    expect(queuePosition([[1, MB]], 1)).toMatchObject({ firstBlock: 1, lastBlock: 1, block: 1 });
+    expect(queuePosition([[1, MB + 1]], 1)).toMatchObject({ firstBlock: 1, lastBlock: 2 });
+  });
+
+  it("keeps the middle estimate between the first and last block", () => {
+    for (const rate of [0.1, 0.12, 0.5, 1, 3, 10, 60]) {
+      const p = queuePosition([...congested, [0.12, 14.7 * MB]], rate);
+      expect(p.firstBlock).toBeLessThanOrEqual(p.block);
+      expect(p.block).toBeLessThanOrEqual(p.lastBlock);
+      expect(p.bytesAheadMin).toBeLessThanOrEqual(p.bytesAhead);
+      expect(p.bytesAhead).toBeLessThanOrEqual(p.bytesAheadMax);
+    }
   });
 
   it("does not depend on the order of the bins", () => {
@@ -156,6 +185,14 @@ describe("the real recorded mempool", () => {
   it("puts a payment at the very top in the next block", () => {
     expect(queuePosition(summary.histogram, 1000).block).toBe(1);
     expect(queuePosition(summary.histogram, 1000).bytesAhead).toBeLessThan(100_000);
+  });
+
+  it("shows the wide-bin problem in the real quiet market: a payment in the biggest bin could be many blocks away", () => {
+    const biggest = [...summary.histogram].sort((a, b) => b[1] - a[1])[0]!;
+    expect(biggest[1]).toBeGreaterThan(5 * MB);
+    const p = queuePosition(summary.histogram, biggest[0]);
+    expect(p.lastBlock - p.firstBlock).toBeGreaterThanOrEqual(5);
+    expect(p.uncertainty).toBe(biggest[1] / 2);
     expect(bytesAtOrAbove(summary.histogram, 0)).toBe(sum(realHistogram));
   });
 });

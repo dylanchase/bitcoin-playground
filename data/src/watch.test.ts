@@ -64,7 +64,7 @@ describe("one look at a transaction", () => {
     expect(state).toMatchObject({ kind: "pending", feeRate: 2, effectiveRate: 2, firstSeen: 1_700_000_000, updatedAt: 7 });
     if (state.kind !== "pending") throw new Error();
     // 1 MB at 10 sat/vB is certainly ahead; half of the 4 MB bin at 2 sat/vB is counted: 3 MB ahead, so the fourth block.
-    expect(state.position).toMatchObject({ bytesAhead: 3 * MB, block: 4 });
+    expect(state.position).toMatchObject({ bytesAhead: 3 * MB, block: 4, firstBlock: 2, lastBlock: 5, uncertainty: 2 * MB });
     expect(state.nextBlockRate).toBe(10);
   });
 
@@ -346,11 +346,12 @@ describe("the shared mempool cache", () => {
     let clock = 0;
     let n = 0;
     const cache = createMempoolCache({ getMempool: async () => summary(++n) }, 60_000, () => clock);
-    expect((await cache.get()).count).toBe(1);
+    expect(await cache.get()).toMatchObject({ count: 1, fetchedAt: 0 });
     clock = 59_000;
-    expect((await cache.get()).count).toBe(1);
+    // A reused snapshot keeps the time it was really fetched, not the time it was asked for.
+    expect(await cache.get()).toMatchObject({ count: 1, fetchedAt: 0 });
     clock = 61_000;
-    expect((await cache.get()).count).toBe(2);
+    expect(await cache.get()).toMatchObject({ count: 2, fetchedAt: 61_000 });
   });
 
   it("fetches again when forced, and shares one request between simultaneous callers", async () => {

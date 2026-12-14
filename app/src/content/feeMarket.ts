@@ -1,4 +1,4 @@
-import { waitRange, type FeeLevel, type MarketMood } from "@playground/data";
+import { waitRange, type FeeLevel, type MarketMood, type QueuePosition } from "@playground/data";
 import { formatBytes } from "../format";
 
 /** Plain-English text for the fee market page. Edit freely: this file is only words. */
@@ -34,7 +34,7 @@ export const formatRate = (r: number) => `${rate(r)} sat/vB`;
 export function formatWait(minutes: number): string {
   if (minutes < 60) return `${minutes} minutes`;
   const h = minutes / 60;
-  return Number.isInteger(h) ? `${h} hour${h === 1 ? "" : "s"}` : `about ${h.toFixed(1)} hours`;
+  return Number.isInteger(h) ? `${h} hour${h === 1 ? "" : "s"}` : `${h.toFixed(1)} hours`;
 }
 
 export function moodHeadline(m: MarketMood): string {
@@ -56,11 +56,27 @@ export function moodDetail(m: MarketMood, vsize: number): string {
   return `${size} To be in the next block, pay at least ${formatRate(m.nextBlockRate)}.`;
 }
 
+const minutesText = (m: number) => (m < 90 ? `${Math.round(m)} minute${Math.round(m) === 1 ? "" : "s"}` : `${(m / 60).toFixed(1)} hours`);
+
 /** "usually between 2 and 23 minutes": the middle 80% of how long the nth block takes. Blocks arrive at random. */
-export function formatRange(block: number): string {
-  const { low, high } = waitRange(block);
-  const f = (m: number) => (m < 90 ? `${Math.round(m)} minute${Math.round(m) === 1 ? "" : "s"}` : `${(m / 60).toFixed(1)} hours`);
-  return `usually between ${f(low)} and ${f(high)}`;
+export function formatRange(firstBlock: number, lastBlock = firstBlock): string {
+  return `usually between ${minutesText(waitRange(firstBlock).low)} and ${minutesText(waitRange(lastBlock).high)}`;
+}
+
+/** True when the payment could be in different blocks, because it sits inside a bin that spans several. */
+export const spansBlocks = (p: QueuePosition) => p.lastBlock > p.firstBlock;
+
+/** How long to expect, for one block or for a range of blocks. */
+export function expectText(p: QueuePosition): string {
+  if (!spansBlocks(p)) return `Expect it in about ${formatWait(p.minutes)} on average: ${formatRange(p.block)}.`;
+  return `Expect it in anywhere from about ${formatWait(p.firstBlock * 10)} to ${formatWait(p.lastBlock * 10)} on average: ${formatRange(p.firstBlock, p.lastBlock)}.`;
+}
+
+/** What "ahead of it" means, with the real uncertainty, not a fixed figure. */
+export function aheadText(p: QueuePosition): string {
+  if (p.uncertainty === 0) return p.bytesAhead === 0 ? "nothing" : `${formatBytes(Math.round(p.bytesAhead))} of payments paying more`;
+  if (!spansBlocks(p)) return `about ${formatBytes(Math.round(p.bytesAhead))} of payments paying more or the same (an estimate, good to about ${formatBytes(Math.round(p.uncertainty))})`;
+  return `somewhere between ${formatBytes(Math.round(p.bytesAheadMin))} and ${formatBytes(Math.round(p.bytesAheadMax))}. Many waiting payments pay almost exactly the same as this one (${formatBytes(Math.round(p.uncertainty * 2))} of them), and this data cannot say which of them is mined first.`;
 }
 
 export function levelText(l: FeeLevel): string {
@@ -74,7 +90,7 @@ export const WAIT_CAVEAT =
   "Blocks are found at random, ten minutes apart on average. A block can follow another within seconds, or take an hour. Treat every time here as an average, not a promise.";
 
 export const BARS_HELP =
-  "Waiting payments are grouped in bins of about 50 kB, labelled by their lowest rate, so the top bar can include payments paying much more than its label. Each bar is how much is waiting at that fee rate. The next-block payments are at the top. The label on the right says which block each group would fill: block 1 is the next one found, block 2 the one after it, and so on.";
+  "Waiting payments are grouped in bins, labelled by their lowest rate, so the top bar can include payments paying much more than its label. Bins are small near the top of the line (about 50 kB) but can be many megabytes at the bottom, where most payments pay nearly the same. Each bar is how much is waiting at that fee rate. The next-block payments are at the top. The label on the right says which block each group would fill: block 1 is the next one found, block 2 the one after it, and so on.";
 
 export function blockRange(from: number, to: number): string {
   return from === to ? `block ${from}` : `blocks ${from} to ${to}`;
@@ -86,9 +102,12 @@ export const WATCH_INTRO =
 export const WATCH_MISSING =
   "The network does not know this payment. Either it has not reached this node yet (wait a few seconds and check again), it was replaced by a version paying more, or it was dropped, for example because its fee was too low for too long. Nothing is lost: a dropped or replaced payment never happened, and the coins are still in the wallet that held them.";
 
-export function pendingText(block: number): string {
-  if (block === 1) return "It is in line for the next block.";
-  return `It is in line for block ${block}: ${block - 1} full block${block === 2 ? "" : "s"} of better-paying payments are ahead of it.`;
+export function pendingText(p: QueuePosition): string {
+  if (spansBlocks(p)) {
+    return `It is somewhere between ${p.firstBlock === 1 ? "the next block" : `block ${p.firstBlock}`} and block ${p.lastBlock} of the line.`;
+  }
+  if (p.block === 1) return "It is in line for the next block.";
+  return `It is in line for block ${p.block}: ${p.block - 1} full block${p.block === 2 ? "" : "s"} of better-paying payments are ahead of it.`;
 }
 
 export const RAISE_FEE_HELP =
