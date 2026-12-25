@@ -7,6 +7,7 @@ import {
   txid as transactionId,
   type PrevOutput,
 } from "@playground/engine";
+import { TX_NOT_FOUND } from "./content/transaction";
 import { DECODE_SAMPLES } from "./samples";
 import type { ChainSource } from "@playground/data";
 import { source as publicSource } from "./source";
@@ -76,7 +77,8 @@ export function TransactionDecoder({
     } catch (e) {
       if (gen === generation.current) {
         setDecoded(null);
-        setError(`Could not decode that: ${message(e)}`);
+        const gone = /^[0-9a-fA-F]{64}$/.test(clean) && /HTTP 404/.test(message(e));
+        setError(gone ? TX_NOT_FOUND : `Could not decode that: ${message(e)}`);
       }
     } finally {
       if (gen === generation.current) setBusy(false);
