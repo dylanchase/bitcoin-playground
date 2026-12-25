@@ -27,6 +27,8 @@ import {
   RECREATE_HELP,
   RECREATE_MISSING,
   relativesNote,
+  CPFP_POINTER,
+  CPFP_POINTER_BUTTON,
   scenarioIntro,
   scenarioTitle,
   type RealPayment,
@@ -132,11 +134,13 @@ export function ScenarioCard({
   prepared,
   payment,
   onReplaced,
+  onOpenExperiment,
 }: {
   chain: SandboxChain;
   prepared: PreparedScenario;
   payment: Payment;
   onReplaced: (p: Payment) => void;
+  onOpenExperiment?: (id: string) => void;
 }) {
   const { scenario, real } = prepared;
   const [rate, setRate] = useState("");
@@ -234,6 +238,11 @@ export function ScenarioCard({
         </>
       )}
       {result && <div className={`verdict ${result.ok ? "ok" : "bad"}`}>{result.text}</div>}
+      {view.kind === "waiting" && (
+        <p className="small">
+          {CPFP_POINTER} {onOpenExperiment && <button className="link" onClick={() => onOpenExperiment("rescue-stuck-payment")}>{CPFP_POINTER_BUTTON}</button>}
+        </p>
+      )}
       <p className="small">{REAL_LINK}</p>
     </div>
   );

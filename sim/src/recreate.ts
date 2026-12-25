@@ -23,7 +23,8 @@ import {
   type Transaction,
   type TxInput,
 } from "@playground/engine";
-import { COINBASE_RESERVED_WEIGHT, MAX_BLOCK_WEIGHT, SandboxChain, type MempoolEntry, type Utxo } from "./chain";
+import { COINBASE_RESERVED_WEIGHT, planBlocks, projectMempool, type Candidate } from "./blockTemplate";
+import { MAX_BLOCK_WEIGHT, SandboxChain, type Utxo } from "./chain";
 import { multisigScript, sortKeys } from "./scripts";
 import { testKey } from "./testKeys";
 import { buildPayment, bumpFee, createMultisigWallet, createWallet, WalletError, type Payment, type Wallet } from "./wallet";
@@ -529,44 +530,23 @@ function submitOrThrow(chain: SandboxChain, tx: Transaction) {
 
 // ----------------------------------------------------------------------------------- readout
 
-type Candidate = Pick<MempoolEntry, "txid" | "weight" | "feeRate" | "parents" | "time">;
-
 /**
- * Plays the miner forward over the mempool as it is, without the payments in `without`, plus `extra` if given (a payment
- * that would arrive now). Mirrors `selectTransactions`: highest rate first, a payment that does not fit is skipped, a child
- * waits for its parent. Returns the block (1 is the next) that includes `target`, or null if it is not in the first `limit`.
+ * Plays the chain's own miner forward over the mempool as it is, without the payments in `without`, plus `extra` if given (a
+ * payment that would arrive now). The same selection `mine()` uses (`planBlocks`): best package rate first, a package that
+ * does not fit is skipped, parents go first. Returns the block (1 is the next) that includes `target`, or null if it is not
+ * in the first `limit`.
  */
 function minedIn(chain: SandboxChain, target: string, limit: number, without: ReadonlySet<string> = new Set(), extra?: Candidate): number | null {
-  return playMiner(chain, limit, without, extra, target).get(target) ?? null;
+  const pool: Candidate[] = [...chain.mempool.values()].filter((e) => !without.has(e.txid));
+  if (extra) pool.push(extra);
+  return planBlocks(pool, chain.blockMaxWeight - COINBASE_RESERVED_WEIGHT, { blocks: limit, stopAt: target }).placed.get(target)?.block ?? null;
 }
 
 /** For every waiting payment, the block it would be mined in if nothing changes (1 is the next), up to `limit` blocks. */
 export function projectedBlocks(chain: SandboxChain, limit = 500): Map<string, number> {
-  return playMiner(chain, limit, new Set());
-}
-
-function playMiner(chain: SandboxChain, limit: number, without: ReadonlySet<string>, extra?: Candidate, stopAt?: string): Map<string, number> {
-  const budget = chain.blockMaxWeight - COINBASE_RESERVED_WEIGHT;
-  const pool: Candidate[] = [...chain.mempool.values()].filter((e) => !without.has(e.txid));
-  if (extra) pool.push(extra);
-  const ranked = pool.sort((a, b) => b.feeRate - a.feeRate || a.time - b.time);
-  const chosen = new Map<string, number>();
-  for (let n = 1; n <= limit; n++) {
-    let used = 0;
-    let progress = true;
-    while (progress) {
-      progress = false;
-      for (const e of ranked) {
-        if (chosen.has(e.txid) || !e.parents.every((p) => chosen.has(p))) continue;
-        if (used + e.weight > budget) continue;
-        chosen.set(e.txid, n);
-        used += e.weight;
-        progress = true;
-      }
-    }
-    if ((stopAt !== undefined && chosen.has(stopAt)) || chosen.size === ranked.length) break;
-  }
-  return chosen;
+  const out = new Map<string, number>();
+  for (const [id, p] of projectMempool(chain, limit)) if (p.block !== null) out.set(id, p.block);
+  return out;
 }
 
 /** Which block the payment would be mined in if nothing changes (1 is the next), or null if it is not waiting or is further than `limit`. */
@@ -617,10 +597,17 @@ export function cheapestBump(chain: SandboxChain, wallet: Wallet, payment: Payme
   if (mined !== null) return { kind: "already" };
 
   const without = withDescendants(chain, id);
-  const fits = (weight: number, feeRate: number) => minedIn(chain, "replacement", blocks, without, { txid: "replacement", weight, feeRate, parents: [], time: Infinity }) !== null;
-  // The answer is just above the rate of something already waiting, or the least the replacement rules allow.
-  const rates = [...new Set([...chain.mempool.values()].filter((e) => !without.has(e.txid)).map((e) => e.feeRate))].sort((a, b) => a - b);
-  const target = rates.find((r) => fits(entry.weight, r + 1e-9)) ?? entry.feeRate;
+  // The replacement spends the same coins, so it waits for the same parents. The rate scan below prices it on its own size,
+  // which assumes it has none: true of every scenario's lookalike, whose coins are confirmed. With a low-paying waiting
+  // parent the scan finds nothing and the search below starts from the replacement rules' rate instead.
+  const fits = (weight: number, vsize: number, fee: number) =>
+    minedIn(chain, "replacement", blocks, without, { txid: "replacement", fee, vsize, weight, parents: entry.parents, time: Infinity }) !== null;
+  // The answer is just above the rate of something already waiting (its own, or the package it goes in with), or the least
+  // the replacement rules allow.
+  const pool = [...chain.mempool.values()].filter((e) => !without.has(e.txid));
+  const effective = projectMempool({ mempool: new Map(pool.map((e) => [e.txid, e])), blockMaxWeight: chain.blockMaxWeight }, blocks);
+  const rates = [...new Set(pool.flatMap((e) => [e.feeRate, effective.get(e.txid)!.rate]))].sort((a, b) => a - b);
+  const target = rates.find((r) => fits(entry.weight, entry.vsize, (r + 1e-9) * entry.vsize)) ?? entry.feeRate;
   // A replacement pays back everything it pushes out: the payment and anything waiting that spends from it.
   const oldFees = [...without].reduce((n, t) => n + (chain.mempool.get(t)?.fee ?? 0n), 0n);
   const byRules = (Number(oldFees) + chain.minRelayFeeRate * entry.vsize) / entry.vsize;
@@ -638,7 +625,7 @@ export function cheapestBump(chain: SandboxChain, wallet: Wallet, payment: Payme
     }
     const size = transactionSize(bumped.tx);
     const rulesOk = bumped.feeRate > entry.feeRate && bumped.fee >= oldFees + BigInt(Math.ceil(chain.minRelayFeeRate * size.vsize - 1e-9));
-    if (rulesOk && fits(size.weight, bumped.feeRate)) return { kind: "bump", rate, fee: bumped.fee, extra: bumped.fee - entry.fee, setByRules: byRules > target };
+    if (rulesOk && fits(size.weight, size.vsize, Number(bumped.fee))) return { kind: "bump", rate, fee: bumped.fee, extra: bumped.fee - entry.fee, setByRules: byRules > target };
   }
   return { kind: "impossible", reason: "No replacement up to 10 sat/vB more than the estimate was enough." };
 }

@@ -11,7 +11,7 @@ import {
   txid,
   type Transaction,
 } from "@playground/engine";
-import { MIN_RELAY_FEE_RATE, SandboxChain, signalsReplaceable } from "./chain";
+import { MAX_CLUSTER_COUNT, MIN_RELAY_FEE_RATE, SandboxChain, signalsReplaceable } from "./chain";
 import { buildPayment, bumpFee, createTimelockWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
 
 const COIN = 100_000_000n;
@@ -577,5 +577,28 @@ describe("timelock wallets", () => {
     chain.submitTransaction(buildPayment(chain, timer, { to: bob.address, amount: COIN, feeRate: 2 }).tx);
     chain.mine(dave.script);
     expect(walletBalance(chain, bob).spendable).toBe(COIN);
+  });
+});
+
+describe("the cluster limit", () => {
+  it(`refuses a payment that would link more than ${MAX_CLUSTER_COUNT} waiting transactions`, () => {
+    const chain = fundedChain(100); // one spendable coin, so each payment spends the last one's change
+    for (let n = 0; n < MAX_CLUSTER_COUNT; n++) expect(send(chain, alice, bob, COIN / 100n).verdict.ok).toBe(true);
+    const last = send(chain, alice, bob, COIN / 100n).verdict;
+    expect(last).toMatchObject({ ok: false, code: "too-large-cluster" });
+    if (!last.ok) expect(last.reason).toMatch(/65 waiting transactions/);
+    // Once they are in a block, the chain can grow again.
+    chain.mine(bob.script);
+    expect(send(chain, alice, bob, COIN / 100n).verdict.ok).toBe(true);
+  });
+
+  it("does not count payments that are not linked", () => {
+    const chain = fundedChain(170); // 70 separate mature coins
+    for (let n = 0; n < 70; n++) {
+      const coin = spendableCoins(chain, alice).find((c) => c.confirmed)!;
+      const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2, coins: [coin] });
+      expect(chain.submitTransaction(p.tx).ok).toBe(true);
+    }
+    expect(chain.mempool.size).toBe(70);
   });
 });

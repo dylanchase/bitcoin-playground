@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document. Last updated after M8.4 (recreate a real stuck transaction). M8.5 is left.
+A living document. Last updated after M8.5 (child pays for parent), the last M8 ticket.
 
 ## Goals
 
@@ -222,6 +222,14 @@ fee rates, with a readout of the cheapest bump into the next block (`sim/src/rec
 The minimum relay fee and the miner's block size became chain options (ADRs 0013 and 0014); the model is ADR 0015 and
 the fetching ADR 0016.
 
+**M8.5 built** (child pays for parent): the sandbox miner chooses by ancestor package rate, in one planner shared with
+the scenario readout (`sim/src/blockTemplate.ts`, ADR 0017). Departing from the spec, the limit is Bitcoin Core 31's
+64-transaction cluster count rather than 25 ancestors, since Core 31 removed those (ADR 0018). The mempool table shows
+own and effective rates and links between waiting payments (ADR 0019); `buildChild` in `wallet.ts` builds a child to a
+target package rate and shows the maths, from a new control on the Wallets and mining tab; a new experiment, "Rescue a
+stuck payment", compares the recipient's rescue with the sender's replacement. The Fee market's effective rate links
+to it. The scenario model is unchanged (ADR 0020).
+
 Scoped into five tickets (specs in `docs/specs/`): fee levels and watch-a-transaction (#1), interesting
 transactions including recent replacements (#2), teaching full RBF (#3), recreate a real stuck transaction in the
 sandbox (#4), and child-pays-for-parent (#5). The projected-blocks picture is deliberately not built, to avoid copying
@@ -246,7 +254,7 @@ sandbox starts to feel too far away, M7 is the easiest one to defer.
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-None open right now. Decisions made so far: ADR 0001 to 0016.
+None open right now. Decisions made so far: ADR 0001 to 0020.
 
 ## Testing strategy
 

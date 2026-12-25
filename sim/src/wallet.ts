@@ -371,3 +371,96 @@ export function bumpFee(chain: SandboxChain, wallet: Wallet, original: Payment, 
   const replaceable = signalsReplaceable(original.tx);
   return buildPayment(chain, wallet, { to: pay!.scriptPubKey, amount: pay!.value, extraOutputs, feeRate, coins: original.inputs, sweep: original.sweep, replaceable });
 }
+
+/** The sums behind a child that pays for its parent: what the package needs, what is already paid, what the child adds. */
+export interface ChildMaths {
+  /** The package rate asked for, in sat/vB. */
+  target: number;
+  /** The waiting transactions the child pays for: the parent and anything waiting that the parent spends from, oldest first. */
+  ancestors: string[];
+  /** What they already pay, together, and their size. */
+  ancestorFee: bigint;
+  ancestorVsize: number;
+  childVsize: number;
+  /** The package's size: the ancestors and the child. */
+  packageVsize: number;
+  /** What the whole package must pay to reach `target`, rounded up to a satoshi. */
+  needed: bigint;
+  /** What the child pays. */
+  childFee: bigint;
+  /** The package rate it reaches. */
+  packageRate: number;
+  /**
+   * Why the child pays what it does. `package`: the package needs it. `own`: the ancestors already pay `target` or more, so
+   * the child just pays `target` for its own size (paying less would pull the package down). `floor`: the node's minimum
+   * relay fee for the child's own size is more than either.
+   */
+  setBy: "package" | "own" | "floor";
+}
+
+export interface ChildPayment extends Payment {
+  maths: ChildMaths;
+}
+
+/**
+ * Builds a child that pays for its parent (CPFP): a payment that spends one output of a transaction still waiting in the
+ * mempool, paying a fee big enough that the two together (with anything else the parent is waiting on) reach `targetRate`.
+ * A miner who wants the child's fee has to take the parent too. Anyone who can spend an output of the parent can do it:
+ * the recipient with what they were paid, or the sender with their change.
+ *
+ * The child sends the whole output, less its fee, to `to` (default: back to the same wallet).
+ */
+export function buildChild(
+  chain: SandboxChain,
+  wallet: Wallet,
+  parent: string,
+  vout: number,
+  targetRate: number,
+  options: { to?: string | Uint8Array; signers?: string[]; replaceable?: boolean } = {},
+): ChildPayment {
+  if (!(targetRate > 0) || !Number.isFinite(targetRate)) throw new WalletError("The target rate must be a number more than zero.");
+  const entry = chain.mempool.get(parent);
+  if (!entry) throw new WalletError("That payment is not waiting in the mempool: it is already in a block, or gone. Only a waiting one needs a child to pay for it.");
+  const output = entry.tx.outputs[vout];
+  if (!output) throw new WalletError(`That payment has no output ${vout}.`);
+  if (bytesToHex(output.scriptPubKey) !== bytesToHex(wallet.script)) throw new WalletError(`Output ${vout} of that payment does not belong to ${wallet.name}, so ${wallet.name} cannot spend it.`);
+  const spender = chain.mempoolSpender(parent, vout);
+  if (spender) throw new WalletError(`Output ${vout} of that payment is already being spent by another waiting payment (${spender.txid.slice(0, 8)}…).`);
+  const coin = chain.getCoin(parent, vout);
+  if (!coin) throw new WalletError(`Output ${vout} of that payment cannot be spent.`);
+
+  // The parent and everything waiting that it spends from, parents first.
+  const ancestors: string[] = [];
+  const visit = (id: string) => {
+    if (ancestors.includes(id)) return;
+    const e = chain.mempool.get(id);
+    if (!e) return;
+    for (const p of e.parents) visit(p);
+    ancestors.push(id);
+  };
+  visit(parent);
+  const ancestorFee = ancestors.reduce((n, id) => n + chain.mempool.get(id)!.fee, 0n);
+  const ancestorVsize = ancestors.reduce((n, id) => n + chain.mempool.get(id)!.vsize, 0);
+
+  const ceil = (x: number) => BigInt(Math.ceil(x - 1e-9)); // float error must not ask for an extra satoshi
+  const request = { to: options.to ?? wallet.script, amount: 0n, sweep: true, feeRate: targetRate, coins: [coin], signers: options.signers, replaceable: options.replaceable };
+  // The fee depends on the child's size, and an ECDSA signature can come out a byte longer or shorter, so measure and settle.
+  let child = buildPayment(chain, wallet, request);
+  for (let tries = 0; tries < 6; tries++) {
+    const childVsize = child.vsize;
+    const packageVsize = ancestorVsize + childVsize;
+    const needed = ceil(targetRate * packageVsize);
+    const forPackage = needed - ancestorFee;
+    const forOwn = ceil(targetRate * childVsize);
+    const forFloor = ceil(chain.minRelayFeeRate * childVsize);
+    const fee = [forPackage, forOwn, forFloor].reduce((a, b) => (b > a ? b : a));
+    const setBy = fee === forPackage ? "package" : fee === forOwn ? "own" : "floor";
+    // After a few exact tries, accept paying for a byte the signature did not need.
+    if (child.fee === fee || (tries >= 3 && child.fee >= fee)) {
+      const packageRate = Number(ancestorFee + child.fee) / packageVsize;
+      return { ...child, maths: { target: targetRate, ancestors, ancestorFee, ancestorVsize, childVsize, packageVsize, needed, childFee: child.fee, packageRate, setBy } };
+    }
+    child = buildPayment(chain, wallet, { ...request, fee });
+  }
+  throw new WalletError("Could not settle on a fee for the child.");
+}

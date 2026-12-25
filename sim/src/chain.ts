@@ -8,7 +8,7 @@
  *   - keeps the set of unspent outputs (UTXOs): every coin that exists and has not been spent
  *   - keeps a mempool: valid transactions waiting for a block
  *   - applies "policy": rules a node enforces on what it will relay, which are stricter than consensus
- *   - assembles blocks from the mempool by fee rate, and mines them
+ *   - assembles blocks from the mempool by fee rate, counting a waiting parent with its child, and mines them
  *   - validates every block before connecting it, including ones we mined ourselves
  */
 import {
@@ -39,6 +39,7 @@ import {
   type PrevOutput,
   type Transaction,
 } from "@playground/engine";
+import { COINBASE_RESERVED_WEIGHT, planBlocks } from "./blockTemplate";
 
 // ---------------------------------------------------------------------------------- types
 
@@ -110,6 +111,7 @@ export type RejectCode =
   | "fee-too-low"
   | "replacement-fee-too-low"
   | "too-big"
+  | "too-large-cluster"
   | "bad-block";
 
 export type Verdict =
@@ -163,8 +165,13 @@ export const MAX_MONEY = 2_100_000_000_000_000n;
 /** The default minimum relay fee: a node will not relay a transaction paying less than this many satoshis per virtual byte. See `ChainOptions.minRelayFeeRate`. */
 export const MIN_RELAY_FEE_RATE = 1;
 const MAX_STANDARD_TX_WEIGHT = 400_000;
-/** Weight kept free in every block for the coinbase transaction. A block's payments get `blockMaxWeight` minus this. */
-export const COINBASE_RESERVED_WEIGHT = 8_000;
+/**
+ * The most waiting transactions one group of linked ones (a "cluster": parents, children, their parents and children, and
+ * so on) may hold. Bitcoin Core's default since version 31 (2026), which replaced the older limits of 25 ancestors and 25
+ * descendants. Simplified: Core also caps a cluster at 101 kvB, which this sandbox does not.
+ */
+export const MAX_CLUSTER_COUNT = 64;
+export { COINBASE_RESERVED_WEIGHT };
 const MEDIAN_TIME_SPAN = 11;
 const LOCKTIME_THRESHOLD = 500_000_000;
 
@@ -403,6 +410,12 @@ export class SandboxChain {
       return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). This node requires at least ${floor} sat/vB, or ${sats(BigInt(floorFee(size.vsize)))} for this one.` };
     }
 
+    // A limit on how many waiting transactions may be linked together, so that judging them stays cheap for every node.
+    const cluster = this.clusterSize(tx, evict);
+    if (cluster > MAX_CLUSTER_COUNT) {
+      return { ok: false, code: "too-large-cluster", reason: `This would link ${cluster} waiting transactions together (it, the ones it spends from, the ones that spend from those, and so on). Nodes allow at most ${MAX_CLUSTER_COUNT} in one group, so it has to wait until some of them are in a block.` };
+    }
+
     // Replacement fee rules (from BIP125, and the same under full RBF). Without these, anyone could cheaply flood the network by replacing and replacing.
     if (evict.size > 0) {
       if (evict.size > 100) {
@@ -428,6 +441,23 @@ export class SandboxChain {
     this.txs.set(id, { tx, height: null });
     this.changed();
     return { ok: true, txid: id, fee, feeRate, replaced: [...evict] };
+  }
+
+  /** How many waiting transactions `tx` would be linked to, itself included, if the ones in `leaving` were gone. */
+  private clusterSize(tx: Transaction, leaving: ReadonlySet<string>): number {
+    const seen = new Set<string>();
+    const stack = tx.inputs.map((i) => i.prevTxid).filter((p) => this.mempool.has(p) && !leaving.has(p));
+    if (stack.length === 0) return 1;
+    const children = new Map<string, string[]>();
+    for (const e of this.mempool.values()) for (const p of e.parents) children.set(p, [...(children.get(p) ?? []), e.txid]);
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      const entry = this.mempool.get(id);
+      if (!entry || seen.has(id) || leaving.has(id)) continue;
+      seen.add(id);
+      stack.push(...entry.parents, ...(children.get(id) ?? []));
+    }
+    return seen.size + 1;
   }
 
   private collectWithDescendants(id: string, into: Set<string>) {
@@ -531,29 +561,13 @@ export class SandboxChain {
   }
 
   /**
-   * Picks transactions for the next block, highest fee rate first. A transaction that spends another
-   * unconfirmed one must come after it, so those wait until their parent is in.
+   * Picks transactions for the next block: the best package rate first (a transaction with its waiting ancestors, so a
+   * child can pay for its parent), whole packages only, parents before children. See `blockTemplate.ts`.
    */
   selectTransactions(maxWeight: number = this.blockMaxWeight): Transaction[] {
     const budget = Math.min(maxWeight, MAX_BLOCK_WEIGHT) - COINBASE_RESERVED_WEIGHT;
-    const ranked = [...this.mempool.values()].sort((a, b) => b.feeRate - a.feeRate || a.time - b.time);
-    const chosen: MempoolEntry[] = [];
-    const chosenIds = new Set<string>();
-    let weight = 0;
-    let progress = true;
-    while (progress) {
-      progress = false;
-      for (const entry of ranked) {
-        if (chosenIds.has(entry.txid)) continue;
-        if (!entry.parents.every((p) => chosenIds.has(p))) continue;
-        if (weight + entry.weight > budget) continue;
-        chosen.push(entry);
-        chosenIds.add(entry.txid);
-        weight += entry.weight;
-        progress = true;
-      }
-    }
-    return chosen.map((e) => e.tx);
+    const [ids = []] = planBlocks(this.mempool.values(), budget, { blocks: 1 }).blocks;
+    return ids.map((id) => this.mempool.get(id)!.tx);
   }
 
   /** Builds and mines (but does not connect) a block on top of the tip. */

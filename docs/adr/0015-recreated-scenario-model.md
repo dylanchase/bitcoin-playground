@@ -1,6 +1,6 @@
 # ADR 0015: How a real stuck payment is recreated in the sandbox
 
-- **Status:** accepted
+- **Status:** accepted; its "Revisit if" on CPFP was answered by ADR 0020 (the model keeps the own rate)
 - **Date:** 2026-12-25 (M8.4, #4)
 
 ## Context
