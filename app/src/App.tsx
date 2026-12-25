@@ -114,7 +114,7 @@ export function App() {
                 onRequestHandled={() => setWatchRequest(null)}
                 onDecode={openTx}
                 onOpenBlock={openBlock}
-                onOpenExperiments={() => openExperiments()}
+                onOpenExperiments={openExperiments}
                 onOpenScenario={openScenario}
               />
             )}
@@ -152,7 +152,7 @@ export function App() {
               />
             )}
             {sandboxTool === "chain" && (
-              <SandboxPanel key={chainN} chain={sandbox} scenario={scenario} onReset={() => switchChain(new SandboxChain(), null)} onDecode={decodeInSandbox} />
+              <SandboxPanel key={chainN} chain={sandbox} scenario={scenario} onReset={() => switchChain(new SandboxChain(), null)} onDecode={decodeInSandbox} onOpenExperiment={openExperiments} />
             )}
             {sandboxTool === "blocks" && (
               <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />

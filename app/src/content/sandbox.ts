@@ -32,6 +32,48 @@ export const moreOutputs = (n: number) => `and ${n} more`;
 export const BLOCK_COLUMN = "Block";
 export const BLOCK_COLUMN_HELP = "The block it would be in if nothing changes: 1 is the next one.";
 export const BLOCK_LATER = "later";
+export const OWN_RATE_COLUMN = "Own rate";
+export const OWN_RATE_HELP = "Its own fee divided by its own size.";
+export const EFFECTIVE_COLUMN = "Effective rate";
+export const EFFECTIVE_HELP =
+  "The rate the miner judges it at: its fee together with the waiting payments it is linked to (the ones it spends from, or a child that pays for it), divided by their size together. This is what decides when it is mined.";
+/** Beside a payment that spends from another waiting one. */
+export const waitsFor = (ids: string[]) => `spends from waiting ${ids.join(", ")}`;
+/** Beside a payment that a waiting payment spends from. */
+export const spentBy = (n: number) => (n === 1 ? "a waiting payment spends from it" : `${n} waiting payments spend from it`);
+
+/** The mempool table's note on how the miner chooses, shown when any payment's effective rate differs from its own. */
+export const PACKAGE_NOTE =
+  "A payment that spends from another waiting one cannot be mined before it, so the miner judges them together. A high-paying child can pull its parent into a block: 'child pays for parent'. This sandbox's miner judges each payment with the waiting ones it spends from, as Bitcoin Core did before version 31 (2026); newer nodes sort each group of linked payments in a smarter way, which comes to the same for a parent and one child.";
+
+/** The "speed it up with a child" control. */
+export const CHILD = {
+  heading: "Speed up a waiting payment with a child",
+  help: "If a payment that is still waiting pays you something (or gives you change), you can spend that coin straight away with a high fee. A miner who wants your fee has to take the waiting payment too. Pick the coin and the rate you want the pair to reach.",
+  coinLabel: "Coin to spend",
+  targetLabel: "Target rate for the pair",
+  targetAria: "Target fee rate for the pair, in satoshis per virtual byte",
+  pickAgain: "Pick the next coin to spend",
+  button: "Send the child",
+  none: "None of these wallets has a coin from a waiting payment. Send a payment, and the recipient (or the sender, with the change) can speed it up here.",
+  coinOption: (wallet: string, amount: string, parent: string) => `${wallet}: ${amount} BTC from waiting ${parent}`,
+};
+
+/** "The pair needs X sat; the parent already paid Y; so the child pays Z." */
+export function childMaths(m: { target: number; ancestors: string[]; ancestorFee: bigint; ancestorVsize: number; childVsize: number; packageVsize: number; needed: bigint; childFee: bigint; setBy: "package" | "own" | "floor" }): string {
+  const n = (x: bigint | number) => x.toLocaleString("en-US");
+  const what = m.ancestors.length === 1 ? "the waiting payment" : `the waiting payment and the ${m.ancestors.length - 1} it spends from`;
+  const sizes = `${what} (${n(m.ancestorVsize)} vB) and the child (${n(m.childVsize)} vB) come to ${n(m.packageVsize)} vB`;
+  const own = (Number(m.childFee) / m.childVsize).toFixed(1);
+  if (m.setBy === "package") {
+    return `At ${m.target} sat/vB, ${sizes}, so together they need ${n(m.needed)} sat. ${what[0]!.toUpperCase()}${what.slice(1)} already paid ${n(m.ancestorFee)} sat, so the child pays ${n(m.childFee)} sat (${own} sat/vB on its own).`;
+  }
+  if (m.setBy === "own") {
+    return `${what[0]!.toUpperCase()}${what.slice(1)} already pays ${m.target} sat/vB or more, so the child only needs ${m.target} sat/vB for its own ${n(m.childVsize)} vB: ${n(m.childFee)} sat. Paying less would pull the pair below the target.`;
+  }
+  return `The child pays ${n(m.childFee)} sat: the least this node relays for its ${n(m.childVsize)} vB, which is more than the target needs.`;
+}
+export const childSent = (rate: number) => `Sent. The pair now has an effective rate of ${rate.toFixed(1)} sat/vB: see the mempool above.`;
 
 /** The fee help, with this chain's own minimum relay fee. */
 export const feeHelp = (minRelayFeeRate: number) => `${FEE_HELP} This chain's nodes refuse anything under ${minRelayFeeRate} sat/vB.`;

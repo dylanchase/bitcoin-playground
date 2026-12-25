@@ -22,6 +22,7 @@ import {
   moodDetail,
   moodHeadline,
   pendingText,
+  EFFECTIVE_RATE_LINK,
   RAISE_FEE_HELP,
   SIX_CONFIRMATIONS,
   WAIT_CAVEAT,
@@ -60,7 +61,7 @@ export function FeeMarket({
   onRequestHandled?: () => void;
   onDecode: (txid: string) => void;
   onOpenBlock: (hash: string, height: number) => void;
-  onOpenExperiments: () => void;
+  onOpenExperiments: (id?: string) => void;
   onOpenScenario: (p: PreparedScenario) => void;
 }) {
   return (
@@ -86,7 +87,7 @@ export function FeeMarket({
 
 // ------------------------------------------------------------------ what is waiting
 
-function FeeLevels({ onOpenExperiments }: { onOpenExperiments: () => void }) {
+function FeeLevels({ onOpenExperiments }: { onOpenExperiments: (id?: string) => void }) {
   const visible = useVisible();
   const [summary, setSummary] = useState<MempoolSummary | null>(null);
   const [error, setError] = useState("");
@@ -144,7 +145,7 @@ function FeeLevels({ onOpenExperiments }: { onOpenExperiments: () => void }) {
           </table>
           <p className="small">{WAIT_CAVEAT}</p>
           <p className="small">
-            Want to see a payment get stuck, and fix it, without risking real money? <button onClick={onOpenExperiments}>Open the sandbox experiments</button> and choose "The stuck transaction".
+            Want to see a payment get stuck, and fix it, without risking real money? <button onClick={() => onOpenExperiments()}>Open the sandbox experiments</button> and choose "The stuck transaction".
           </p>
 
           <h3>How much waits at each fee rate</h3>
@@ -205,7 +206,7 @@ function useWatch(txid: string | null): { state: WatchState | null; refresh: () 
   return { state, refresh: () => watchRef.current?.refresh() };
 }
 
-function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { request?: { txid: string; n: number } | null; onRequestHandled?: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void; onOpenScenario: (p: PreparedScenario) => void }) {
+function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { request?: { txid: string; n: number } | null; onRequestHandled?: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: (id?: string) => void; onOpenScenario: (p: PreparedScenario) => void }) {
   const [text, setText] = useState("");
   const [txid, setTxid] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -270,7 +271,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { state: WatchState; txid: string; onRefresh: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void; onOpenScenario: (p: PreparedScenario) => void }) {
+function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { state: WatchState; txid: string; onRefresh: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: (id?: string) => void; onOpenScenario: (p: PreparedScenario) => void }) {
   const updated = (t: number) => (
     <p className="small">
       Checked {timeAgo(t / 1000)}. It checks again by itself. <button onClick={onRefresh}>Check now</button>
@@ -333,13 +334,18 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
         <Fact label="Fee">
           {info.fee.toLocaleString("en-US")} sat for {info.vsize.toLocaleString("en-US", { maximumFractionDigits: 2 })} vB: {formatRate(feeRate)}
         </Fact>
-        {helped && <Fact label="Effective rate">{formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.</Fact>}
+        {helped && (
+          <Fact label="Effective rate">
+            {formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.{" "}
+            <button className="link" onClick={() => onOpenExperiments("rescue-stuck-payment")}>{EFFECTIVE_RATE_LINK}</button>
+          </Fact>
+        )}
         <Fact label="Ahead of it">{aheadText(position)}</Fact>
         <Fact label="Next block needs">{position.lastBlock === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
         {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
       </dl>
       <p className="small">{WAIT_CAVEAT}</p>
-      {position.lastBlock > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={onOpenExperiments}>Open the experiments</button></p>}
+      {position.lastBlock > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={() => onOpenExperiments()}>Open the experiments</button></p>}
       <RecreateButton known={{ txid, info, effectiveRate, relatives }} onOpen={onOpenScenario} />
       {decode}
       {updated(state.updatedAt)}

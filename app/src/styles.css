@@ -295,7 +295,7 @@ label { display: inline-flex; gap: 0.3rem; align-items: center; }
 /* experiments */
 .experiment-now { border-color: #f7931a; }
 .experiment-done { opacity: 0.95; }
-.observations { display: grid; gap: 0.25rem; margin: 0.5rem 0; }
+.observations { display: grid; grid-template-columns: 1fr; gap: 0.25rem; margin: 0.5rem 0; }
 .observations > div { display: grid; grid-template-columns: 11rem 1fr; gap: 0.5rem; }
 .observations dt { opacity: 0.7; }
 .observations dd { margin: 0; word-break: break-word; }

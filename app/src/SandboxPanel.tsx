@@ -1,21 +1,50 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  buildChild,
   buildPayment,
   CROWD_SCRIPTS,
   LOOKALIKE_RECIPIENTS,
   createMultisigWallet,
-  projectedBlocks,
+  projectMempool,
   createWallet,
   signalsReplaceable,
   spendableCoins,
   WalletError,
   walletBalance,
+  type ChildPayment,
   type Payment,
   type SandboxChain,
   type Wallet,
 } from "@playground/sim";
 import { bytesToHex as hex, txid as txidOf } from "@playground/engine";
-import { BLOCK_COLUMN, BLOCK_COLUMN_HELP, BLOCK_LATER, CROWD_NAME, DATA_OUTPUT, DOUBLE_SPEND_HELP, feeHelp, lastPaymentSignal, moreOutputs, SOMEONE, RBF_LABELS, RBF_RULES, REPLACEABLE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import {
+  BLOCK_COLUMN,
+  BLOCK_COLUMN_HELP,
+  BLOCK_LATER,
+  CHILD,
+  childMaths,
+  childSent,
+  CROWD_NAME,
+  DATA_OUTPUT,
+  DOUBLE_SPEND_HELP,
+  EFFECTIVE_COLUMN,
+  EFFECTIVE_HELP,
+  feeHelp,
+  lastPaymentSignal,
+  moreOutputs,
+  OWN_RATE_COLUMN,
+  OWN_RATE_HELP,
+  PACKAGE_NOTE,
+  SOMEONE,
+  spentBy,
+  RBF_LABELS,
+  RBF_RULES,
+  REPLACEABLE_HELP,
+  SHARED_WALLET_HELP,
+  SANDBOX_INTRO,
+  SANDBOX_STEPS,
+  waitsFor,
+} from "./content/sandbox";
 import { formatRate } from "./content/feeMarket";
 import { formatBtc, shortHex } from "./format";
 import { ScenarioCard, type PreparedScenario } from "./Recreate";
@@ -54,11 +83,14 @@ export function SandboxPanel({
   chain,
   onReset,
   onDecode,
+  onOpenExperiment,
   scenario,
 }: {
   chain: SandboxChain;
   onReset: () => void;
   onDecode: (txid: string) => void;
+  /** Opens one of the guided experiments, by id. */
+  onOpenExperiment?: (id: string) => void;
   /** A recreated real situation playing on this chain, if any. */
   scenario?: PreparedScenario | null;
 }) {
@@ -75,10 +107,14 @@ export function SandboxPanel({
   /** The scenario's lookalike, as it is now: a replacement takes its place. */
   const [lookalike, setLookalike] = useState<Payment | null>(scenario?.scenario.payment ?? null);
   const [signing, setSigning] = useState<Record<string, string[]>>({}); // wallet name -> who signs
+  const [childCoin, setChildCoin] = useState("");
+  const [childTarget, setChildTarget] = useState("20");
+  const [childResult, setChildResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const mine = (wallet: Wallet, n: number) => {
     chain.mine(wallet.script, n);
     setOutcome(null);
+    setChildResult(null);
   };
 
   const fromWallet = byName(from);
@@ -139,12 +175,49 @@ export function SandboxPanel({
   }
 
   const pending = last && chain.mempool.has(txidOfPayment(last));
-  const mempool = [...chain.mempool.values()].sort((a, b) => b.feeRate - a.feeRate);
+  // When the miner would take each waiting payment, and at what rate (its package's): the same planner `mine()` uses.
+  const projection = projectMempool(chain);
+  const effective = (id: string) => projection.get(id)!.rate;
+  // In the order the miner would take them; any further back than the projection looks, by effective rate.
+  const place = (id: string) => projection.get(id)!.order ?? Infinity;
+  const mempool = [...chain.mempool.values()].sort((a, b) => place(a.txid) - place(b.txid) || effective(b.txid) - effective(a.txid) || a.time - b.time);
+  const spenders = new Map<string, number>();
+  for (const e of chain.mempool.values()) for (const p of e.parents) spenders.set(p, (spenders.get(p) ?? 0) + 1);
+  const linked = (id: string) => Math.abs(effective(id) - chain.mempool.get(id)!.feeRate) > 0.005;
+  const anyLinked = mempool.some((e) => linked(e.txid));
+
+  // Coins from waiting payments that one of these wallets can spend: what a child could pay for its parent with.
+  const childCoins = [...chain.mempool.values()].flatMap((e) =>
+    e.tx.outputs.flatMap((o, vout) => {
+      const owner = SANDBOX_WALLETS.find((w) => hex(w.script) === hex(o.scriptPubKey));
+      return owner && !chain.mempoolSpender(e.txid, vout) ? [{ key: `${e.txid}:${vout}:${owner.name}`, parent: e.txid, vout, wallet: owner, value: o.value }] : [];
+    }),
+  );
+  // Until one is picked, the first is shown; after a child is sent the user picks again.
+  const chosenCoin = childCoins.find((c) => c.key === childCoin) ?? (childResult?.ok ? undefined : childCoins[0]);
+  // Built and signed only when the chain, the coin or the target changes, not on every keystroke elsewhere.
+  const childPreview = useMemo((): { ok: true; child: ChildPayment } | { ok: false; message: string } | null => {
+    if (!chosenCoin) return null;
+    try {
+      return { ok: true, child: buildChild(chain, chosenCoin.wallet, chosenCoin.parent, chosenCoin.vout, Number(childTarget)) };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    }
+    // `chain.version` changes whenever the chain does.
+  }, [chain, chain.version, chosenCoin?.key, childTarget]);
+  function sendChild() {
+    if (!childPreview?.ok || !chosenCoin) return;
+    const child = childPreview.child;
+    const verdict = chain.submitTransaction(child.tx);
+    // The coin is spent now: make the next child a deliberate choice, not whichever coin comes first.
+    if (verdict.ok) setChildCoin("");
+    setChildResult(verdict.ok ? { ok: true, text: childSent(projectMempool(chain).get(chosenCoin.parent)?.rate ?? child.maths.packageRate) } : { ok: false, text: verdict.reason });
+  }
+
   const nameOf = (script: Uint8Array) =>
     SANDBOX_WALLETS.find((w) => hex(w.script) === hex(script))?.name ??
     (scenario ? (LOOKALIKE_RECIPIENTS.find((w) => hex(w.script) === hex(script))?.name ?? (CROWD_SCRIPTS.some((c) => hex(c) === hex(script)) ? CROWD_NAME : undefined)) : undefined);
   const lookalikeId = lookalike ? txidOfPayment(lookalike) : null;
-  const projected = scenario ? projectedBlocks(chain) : null;
 
   return (
     <section>
@@ -183,6 +256,7 @@ export function SandboxPanel({
           chain={chain}
           prepared={scenario}
           payment={lookalike}
+          onOpenExperiment={onOpenExperiment}
           onReplaced={(p) => {
             setLookalike(p);
             setLast(p);
@@ -263,24 +337,60 @@ export function SandboxPanel({
       ) : (
         <table className="spans">
           <thead>
-            <tr><th>Transaction</th><th>From → to</th><th>Fee</th><th>Rate</th><th>Size</th>{projected && <th>{BLOCK_COLUMN}</th>}<th /></tr>
+            <tr><th>Transaction</th><th>From → to</th><th>Fee</th><th title={OWN_RATE_HELP}>{OWN_RATE_COLUMN}</th><th title={EFFECTIVE_HELP}>{EFFECTIVE_COLUMN}</th><th>Size</th>{scenario && <th>{BLOCK_COLUMN}</th>}<th /></tr>
           </thead>
           <tbody>
             {mempool.map((e) => (
               <tr key={e.txid} className={e.txid === lookalikeId ? "on" : undefined}>
-                <td><code title={e.txid}>{shortHex(e.txid, 8)}</code></td>
+                <td>
+                  <code title={e.txid}>{shortHex(e.txid, 8)}</code>
+                  {e.parents.length > 0 && <div className="small">{waitsFor(e.parents.map((p) => shortHex(p, 8)))}</div>}
+                  {spenders.has(e.txid) && <div className="small">{spentBy(spenders.get(e.txid)!)}</div>}
+                </td>
                 <td>
                   {e.tx.inputs.length} in → {describeOutputs(e.tx.outputs, nameOf)}
                 </td>
                 <td>{e.fee.toLocaleString("en-US")} sat</td>
-                <td>{formatRate(e.feeRate)}</td>
+                <td title={OWN_RATE_HELP}>{formatRate(e.feeRate)}</td>
+                <td title={EFFECTIVE_HELP}>{linked(e.txid) ? <strong>{formatRate(effective(e.txid))}</strong> : formatRate(effective(e.txid))}</td>
                 <td>{e.vsize} vB</td>
-                {projected && <td title={BLOCK_COLUMN_HELP}>{projected.get(e.txid) ?? BLOCK_LATER}</td>}
+                {scenario && <td title={BLOCK_COLUMN_HELP}>{projection.get(e.txid)!.block ?? BLOCK_LATER}</td>}
                 <td><button onClick={() => onDecode(e.txid)}>Decode</button></td>
               </tr>
             ))}
           </tbody>
         </table>
+      )}
+      {anyLinked && <p className="small">{PACKAGE_NOTE}</p>}
+
+      {chain.mempool.size > 0 && (
+        <>
+          <h3>{CHILD.heading}</h3>
+          <p>{CHILD.help}</p>
+          {childCoins.length === 0 ? (
+            <p className="small">{CHILD.none}</p>
+          ) : (
+            <>
+              <div className="row">
+                <label>
+                  {CHILD.coinLabel}{" "}
+                  <select value={chosenCoin?.key ?? ""} onChange={(e) => { setChildCoin(e.target.value); setChildResult(null); }}>
+                    {!chosenCoin && <option value="" disabled>{CHILD.pickAgain}</option>}
+                    {childCoins.map((c) => (
+                      <option key={c.key} value={c.key}>{CHILD.coinOption(c.wallet.name, formatBtc(c.value), shortHex(c.parent, 8))}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {CHILD.targetLabel} <input className="narrow" value={childTarget} onChange={(e) => { setChildTarget(e.target.value); setChildResult(null); }} aria-label={CHILD.targetAria} /> sat/vB
+                </label>
+                <button onClick={sendChild} disabled={!childPreview?.ok}>{CHILD.button}</button>
+              </div>
+              {childPreview && <p className={childPreview.ok ? "small" : "small bad-text"}>{childPreview.ok ? childMaths(childPreview.child.maths) : childPreview.message}</p>}
+            </>
+          )}
+          {childResult && <div className={`verdict ${childResult.ok ? "ok" : "bad"}`}>{childResult.text}</div>}
+        </>
       )}
 
       {pending && (

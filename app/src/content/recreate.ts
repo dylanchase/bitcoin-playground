@@ -152,5 +152,10 @@ export function bumpDone(rate: number, fee: bigint, block: number | null): strin
   return `Replaced: the new version pays ${formatRate(rate)} (${sats(fee)}).${block === 1 ? " It is in line for the next block." : block ? ` It is in line for block ${block}.` : ""} Mine a block to see.`;
 }
 
+/** Points from the scenario card to the experiment on child pays for parent. */
+export const CPFP_POINTER =
+  "Only the sender can replace a payment. Anyone it pays, including the sender through the change, can instead spend that coin with a high fee so a miner takes both: 'child pays for parent'. You can try it below, under the mempool, and the experiment shows it step by step.";
+export const CPFP_POINTER_BUTTON = "Open 'Rescue a stuck payment'";
+
 export const REAL_LINK =
   "What this says about the real payment: the same rate would put it in the same place in the real line, so the readout is roughly what its sender would have had to pay. The real line keeps changing, though, so treat it as a guide, not a quote.";

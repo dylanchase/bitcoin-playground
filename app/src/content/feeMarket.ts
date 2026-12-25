@@ -20,7 +20,7 @@ export const FEE_GLOSSARY: { term: string; text: string }[] = [
   },
   {
     term: "Effective fee rate",
-    text: "If a payment depends on another one that is still waiting, miners judge the two together. The effective rate is the fee of both divided by the size of both, and it is the one that decides when the payment is mined.",
+    text: "If a payment depends on another one that is still waiting, miners judge the two together. The effective rate is the fee of both divided by the size of both, and it is the one that decides when the payment is mined. This is how a stuck payment can be rescued by the person it pays: see the sandbox experiment 'Rescue a stuck payment'.",
   },
   {
     term: "Confirmations",
@@ -111,7 +111,9 @@ export function pendingText(p: QueuePosition): string {
 }
 
 export const RAISE_FEE_HELP =
-  "If it is taking too long, the sender can replace it with a version that pays more (replace-by-fee), or the receiver can pay a high fee on a second payment that spends the first one's output, so that miners take both. You can try the first in the sandbox: it is the 'stuck transaction' experiment.";
+  "If it is taking too long, the sender can replace it with a version that pays more (replace-by-fee), or the receiver can pay a high fee on a second payment that spends the first one's output, so that miners take both. You can try both in the sandbox: the experiments 'The stuck transaction' and 'Rescue a stuck payment'.";
+/** Beside a waiting payment's effective rate: a link to the experiment that shows where it comes from. */
+export const EFFECTIVE_RATE_LINK = "See how it works in the sandbox";
 
 export const SIX_CONFIRMATIONS =
   "Six confirmations means six blocks were built on top of the one holding this payment. Undoing it would mean redoing all that work, which is why people wait for several confirmations before treating a large payment as final.";
