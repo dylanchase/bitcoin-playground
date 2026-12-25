@@ -1,11 +1,28 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { EXPERIMENTS, ExperimentRun, type Experiment, type SandboxChain } from "@playground/sim";
 
-/** The list of experiments, and the page for playing one. */
-export function ExperimentsPage({ onOpenChain }: { onOpenChain: (chain: SandboxChain) => void }) {
+/** The list of experiments, and the page for playing one. `request` opens a given experiment (each new `n` opens it again). */
+export function ExperimentsPage({
+  onOpenChain,
+  request,
+  onRequestHandled,
+}: {
+  onOpenChain: (chain: SandboxChain) => void;
+  request?: { id: string; n: number } | null;
+  onRequestHandled?: () => void;
+}) {
   const [run, setRun] = useState<ExperimentRun | null>(null);
   const [, redraw] = useState(0);
   const [guess, setGuess] = useState<number | null>(null);
+  useEffect(() => {
+    if (!request) return;
+    const wanted = EXPERIMENTS.find((e) => e.id === request.id);
+    if (wanted) {
+      setRun(new ExperimentRun(wanted as Experiment));
+      setGuess(null);
+    }
+    onRequestHandled?.();
+  }, [request?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!run) {
     return (

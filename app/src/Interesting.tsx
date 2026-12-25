@@ -21,6 +21,7 @@ import {
   CATEGORIES,
   FEES_HOW,
   FULL_RBF_NOTE,
+  FULL_RBF_TRY,
   HEURISTIC_NOTE,
   INTERESTING_INTRO,
   ODDITY_GROUPS,
@@ -142,7 +143,7 @@ interface Actions {
   onOpenBlock: (hash: string, height: number) => void;
 }
 
-export function Interesting({ onOpenExperiments, ...actions }: Actions & { onOpenExperiments: () => void }) {
+export function Interesting({ onOpenExperiments, ...actions }: Actions & { onOpenExperiments: (id?: string) => void }) {
   const current = useRun();
   // The first visit starts a scan; later visits show the last one until Refresh is pressed.
   useEffect(() => {
@@ -375,7 +376,7 @@ function OldCoins({ ages, stopped, scans, actions }: { ages: AgeLookup | null; s
 
 // ------------------------------------------------------------------ replacements
 
-function Replacements({ list, error, onDecode, onOpenExperiments }: { list: ReplacementSummary[] | null; error: string; onDecode: (txid: string) => void; onOpenExperiments: () => void }) {
+function Replacements({ list, error, onDecode, onOpenExperiments }: { list: ReplacementSummary[] | null; error: string; onDecode: (txid: string) => void; onOpenExperiments: (id?: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? (list ?? []) : (list ?? []).slice(0, LIST_LIMIT);
   return (
@@ -418,7 +419,7 @@ function Replacements({ list, error, onDecode, onOpenExperiments }: { list: Repl
           </ul>
           {s.fullRbf && (
             <p className="small">
-              {FULL_RBF_NOTE} <button className="link" onClick={onOpenExperiments}>Try replacing a payment in the sandbox</button>
+              {FULL_RBF_NOTE} <button className="link" onClick={() => onOpenExperiments("not-replaceable")}>{FULL_RBF_TRY}</button>
             </p>
           )}
           <div className="row">

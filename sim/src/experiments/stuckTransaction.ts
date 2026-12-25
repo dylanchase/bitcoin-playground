@@ -15,7 +15,7 @@ export const stuckTransaction: Experiment = {
   id: "stuck-transaction",
   title: "The stuck transaction",
   summary: "A payment with a low fee is left waiting. Replace it with a higher fee and watch it jump the queue.",
-  teaches: ["block space is limited", "fee rate", "replace-by-fee (BIP125)", "why a replacement must pay more"],
+  teaches: ["block space is limited", "fee rate", "replace-by-fee (BIP125)", "full RBF", "why a replacement must pay more"],
   setup: () => {
     const ctx = standardContext(105); // several mature coins for alice
     // A busy day: three other payments are already waiting, each paying 20 satoshis per byte.
@@ -63,7 +63,7 @@ export const stuckTransaction: Experiment = {
     },
     {
       title: "A tiny bump",
-      intro: "Alice can fix this without waiting. Her payment signalled that it may be replaced by a version that pays more (this is BIP125, 'replace-by-fee'). She builds the same payment again, from the same coin, but pays 1.2 sat/vB instead of 1.",
+      intro: "Alice can fix this without waiting. Her payment signalled that it may be replaced by a version that pays more: that is the original 'replace-by-fee' rule (BIP125), where only a payment that said so could be replaced. She builds the same payment again, from the same coin, but pays 1.2 sat/vB instead of 1.",
       predict: {
         question: "Will the node swap in a version that pays a bit more?",
         options: ["Yes, it pays more", "No, it has to pay a lot more"],
@@ -93,7 +93,7 @@ export const stuckTransaction: Experiment = {
           ...pending(ctx),
         ];
       },
-      explain: "The extra fee came out of Alice's change: the new version has a smaller change output and the same amount for Bob. Nothing else about the payment changed, and it needed a new signature, because the signature covers the outputs.",
+      explain: "The extra fee came out of Alice's change: the new version has a smaller change output and the same amount for Bob. Nothing else about the payment changed, and it needed a new signature, because the signature covers the outputs. Today the signal matters less than it used to: since Bitcoin Core 28 (2024), nodes by default replace any waiting payment that is outbid like this, signalled or not ('full RBF'). A payment that said it could not be replaced was never really safe to accept before it was in a block, and the experiment 'Not replaceable?' shows why.",
       expect: (ctx) => must(!ctx.chain.mempool.has(txid(ctx.memory.stuck.tx)) && ctx.chain.mempool.has(txid(ctx.memory.bumped.tx)), "the replacement should have taken its place"),
     },
     {

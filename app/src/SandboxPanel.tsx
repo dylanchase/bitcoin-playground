@@ -3,6 +3,7 @@ import {
   buildPayment,
   createMultisigWallet,
   createWallet,
+  signalsReplaceable,
   spendableCoins,
   WalletError,
   walletBalance,
@@ -11,7 +12,7 @@ import {
   type Wallet,
 } from "@playground/sim";
 import { bytesToHex as hex, txid as txidOf } from "@playground/engine";
-import { DOUBLE_SPEND_HELP, FEE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import { DOUBLE_SPEND_HELP, FEE_HELP, lastPaymentSignal, RBF_LABELS, RBF_RULES, REPLACEABLE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
 import { formatBtc, shortHex } from "./format";
 
 /** Single-key wallets, then wallets that several people share. */
@@ -52,6 +53,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
   const [custom, setCustom] = useState("");
   const [amount, setAmount] = useState("1");
   const [feeRate, setFeeRate] = useState("2");
+  const [replaceable, setReplaceable] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [last, setLast] = useState<Payment | null>(null);
   const [signing, setSigning] = useState<Record<string, string[]>>({}); // wallet name -> who signs
@@ -76,6 +78,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         amount: parseBtc(amount),
         feeRate: Number(feeRate) || 0,
         signers: shared ? signers : undefined,
+        replaceable,
       });
       const verdict = chain.submitTransaction(payment.tx);
       if (verdict.ok) {
@@ -99,6 +102,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         feeRate: bigger ? Math.max(Number(feeRate) * 10, 20) : Number(feeRate) || 1,
         coins: last.inputs,
         signers: shared ? signers : undefined,
+        replaceable,
       });
       const verdict = chain.submitTransaction(attempt.tx);
       if (verdict.ok) setLast(attempt);
@@ -140,6 +144,11 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
             Reorganized {chain.reorgs.length} time{chain.reorgs.length === 1 ? "" : "s"}; {chain.staleBlocks().length} stale block{chain.staleBlocks().length === 1 ? "" : "s"} set aside
           </span>
         )}
+        {!chain.fullRbf && (
+          <span className="small">
+            {RBF_LABELS.optInActive} <button className="link" onClick={() => (chain.fullRbf = true)}>{RBF_LABELS.switchToFull}</button>
+          </span>
+        )}
         <button onClick={onReset}>Start over</button>
       </div>
 
@@ -170,6 +179,9 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         {to === "custom" && <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="bcrt1…" aria-label="Destination address" spellCheck={false} />}
         <label>Amount <input className="narrow" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount in bitcoin" /> BTC</label>
         <label>Fee <input className="narrow" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} aria-label="Fee rate in satoshis per virtual byte" /> sat/vB</label>
+        <label title={REPLACEABLE_HELP}>
+          <input type="checkbox" checked={replaceable} onChange={(e) => setReplaceable(e.target.checked)} /> {RBF_LABELS.checkbox}
+        </label>
         <button onClick={send}>Send</button>
       </div>
       {shared && (
@@ -236,6 +248,18 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         <>
           <h3>Try to cheat</h3>
           <p>{DOUBLE_SPEND_HELP}</p>
+          <p className="small">
+            {lastPaymentSignal(signalsReplaceable(last.tx))}
+          </p>
+          <fieldset className="row">
+            <legend>{RBF_LABELS.legend}</legend>
+            {(["full", "optIn"] as const).map((rule) => (
+              <label key={rule} title={RBF_RULES[rule].text}>
+                <input type="radio" name="rbf-rule" checked={chain.fullRbf === (rule === "full")} onChange={() => (chain.fullRbf = rule === "full")} /> {RBF_RULES[rule].label}
+              </label>
+            ))}
+          </fieldset>
+          <p className="small">{RBF_RULES[chain.fullRbf ? "full" : "optIn"].text}</p>
           <div className="row">
             <button onClick={() => doubleSpend(false)}>Spend the same coins again, same fee</button>
             <button onClick={() => doubleSpend(true)}>Spend them again to myself, with a much bigger fee</button>

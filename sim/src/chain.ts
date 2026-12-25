@@ -133,6 +133,13 @@ export interface ChainOptions {
   coinbaseMaturity?: number;
   /** Start from this first block instead of making a new one. Chains that share it can exchange blocks. */
   genesis?: Block;
+  /**
+   * Which replacement rule the node follows (policy, not consensus). `true`, the default: "full RBF", any pending
+   * transaction may be replaced by one that pays enough more, as Bitcoin Core nodes do by default since version 28 (2024).
+   * `false`: the original opt-in rule (BIP125), only a transaction that signalled (an input sequence below 0xfffffffe)
+   * may be replaced. Simplified: BIP125's inherited signalling (a child of a signalling parent) is not modelled.
+   */
+  fullRbf?: boolean;
 }
 
 // ----------------------------------------------------------------------------- constants
@@ -157,6 +164,11 @@ export function dustLimit(script: Uint8Array): bigint {
   return 546n;
 }
 
+/** Whether a transaction signals that it may be replaced (BIP125): any input with a sequence below 0xfffffffe. */
+export function signalsReplaceable(tx: Transaction): boolean {
+  return tx.inputs.some((i) => i.sequence < 0xfffffffe);
+}
+
 /** A readable reference to an output, for error messages. */
 const short = (id: string) => `${id.slice(0, 8)}…`;
 const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
@@ -179,9 +191,11 @@ export class SandboxChain {
   readonly bits = REGTEST_BITS;
   /** Every time the chain switched branches. */
   readonly reorgs: ReorgEvent[] = [];
+  private _fullRbf: boolean;
 
   constructor(options: ChainOptions = {}) {
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
+    this._fullRbf = options.fullRbf ?? true;
     this.coinbaseMaturity = options.coinbaseMaturity ?? COINBASE_MATURITY;
     // The first block pays its 50 coins to an unspendable output, as the real genesis block does.
     const message = new TextEncoder().encode("Bitcoin Playground sandbox");
@@ -189,6 +203,17 @@ export class SandboxChain {
     const built = options.genesis ?? this.assemble(burn, []);
     const verdict = this.connectBlock(built);
     if (!verdict.ok) throw new Error(`the genesis block was rejected: ${verdict.reason}`);
+  }
+
+  /** Whether any pending transaction may be replaced (full RBF), or only one that signalled (BIP125). See `ChainOptions`. Changing it affects only later submissions. */
+  get fullRbf(): boolean {
+    return this._fullRbf;
+  }
+
+  set fullRbf(on: boolean) {
+    if (on === this._fullRbf) return;
+    this._fullRbf = on;
+    this.changed();
   }
 
   // --------------------------------------------------------------------------- reading
@@ -309,8 +334,9 @@ export class SandboxChain {
       return { ok: false, code: "already-known", reason: "This transaction is already known to the network." };
     }
 
-    // Conflicts: a coin can be spent only once. A transaction may replace the pending ones that spend its coins,
-    // but only if they agreed to be replaced (BIP125) and the new one pays enough to be worth a miner's while.
+    // Conflicts: a coin can be spent only once. A transaction may replace the pending ones that spend its coins if the
+    // new one pays enough to be worth a miner's while. Under the opt-in rule (BIP125) the old ones must also have
+    // agreed to be replaced; under full RBF they need not.
     const conflicts = new Map<string, MempoolEntry>();
     for (const input of tx.inputs) {
       const other = this.mempoolSpender(input.prevTxid, input.vout);
@@ -319,12 +345,12 @@ export class SandboxChain {
     const evict = new Set<string>();
     for (const c of conflicts.keys()) this.collectWithDescendants(c, evict);
     for (const c of conflicts.values()) {
-      if (!c.tx.inputs.some((i) => i.sequence < 0xfffffffe)) {
+      if (!this._fullRbf && !signalsReplaceable(c.tx)) {
         const n = tx.inputs.findIndex((i) => c.tx.inputs.some((j) => j.prevTxid === i.prevTxid && j.vout === i.vout));
         return {
           ok: false,
           code: "double-spend",
-          reason: `Input ${n} spends ${short(tx.inputs[n]!.prevTxid)}:${tx.inputs[n]!.vout}, which pending transaction ${short(c.txid)} is already spending. A coin can be spent only once, and that transaction did not ask to be replaceable, so the first one to arrive wins.`,
+          reason: `Input ${n} spends ${short(tx.inputs[n]!.prevTxid)}:${tx.inputs[n]!.vout}, which pending transaction ${short(c.txid)} is already spending. A coin can be spent only once, and that transaction did not ask to be replaceable. This node follows the opt-in rule (BIP125), so the first one to arrive wins.`,
         };
       }
     }
@@ -352,7 +378,7 @@ export class SandboxChain {
       return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). Nodes require at least ${MIN_RELAY_FEE_RATE} sat/vB, or ${sats(BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize)))} for this one.` };
     }
 
-    // Replacement rules (BIP125). Without these, anyone could cheaply flood the network by replacing and replacing.
+    // Replacement fee rules (from BIP125, and the same under full RBF). Without these, anyone could cheaply flood the network by replacing and replacing.
     if (evict.size > 0) {
       if (evict.size > 100) {
         return { ok: false, code: "replacement-fee-too-low", reason: `This would replace ${evict.size} pending transactions; nodes allow at most 100.` };
@@ -633,7 +659,7 @@ export class SandboxChain {
    * hand each other blocks: that is how a rival branch is made.
    */
   fork(atHeight: number = this.height, options: Partial<ChainOptions> = {}): SandboxChain {
-    const copy = new SandboxChain({ now: this.now, coinbaseMaturity: this.coinbaseMaturity, ...options, genesis: this.blocks[0]!.block });
+    const copy = new SandboxChain({ now: this.now, coinbaseMaturity: this.coinbaseMaturity, fullRbf: this._fullRbf, ...options, genesis: this.blocks[0]!.block });
     for (let h = 1; h <= atHeight; h++) {
       const result = copy.submitBlock(this.blocks[h]!.block);
       if (!result.ok) throw new Error(`could not copy block ${h}: ${result.reason}`);
