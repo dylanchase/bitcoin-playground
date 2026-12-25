@@ -46,7 +46,7 @@ sim/      The sandbox's node: UTXO set, mempool, miner, block validation, reorgs
 data/     Chain data behind one `ChainSource` interface: the public mempool.space API,
           or the sandbox chain. The same pages show either.
 app/      The UI (Vite + React).
-docs/     PLAN.md (milestones and decisions) and CORE_VECTORS.md (what the test
+docs/     PLAN.md (milestones and open decisions), adr/ (decisions made) and CORE_VECTORS.md (what the test
           suite covers, and its known gaps).
 ```
 
@@ -76,7 +76,7 @@ They exist only for experiments. Never send real bitcoin to a sandbox address.
 
 ## Roadmap
 
-See [docs/PLAN.md](docs/PLAN.md) for the milestones, design decisions and open questions.
+See [docs/PLAN.md](docs/PLAN.md) for the milestones and open questions, and [docs/adr/](docs/adr/) for the decisions made and why.
 What is left: a live fee-market view and more real-network tools (tickets #1 to #5). Decisions are recorded in
 [docs/adr/](docs/adr/).
 
