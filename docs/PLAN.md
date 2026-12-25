@@ -141,7 +141,7 @@ instant free coins. Validated by the same engine as the explorer.
 
 - Consensus (engine): UTXO set, block and transaction validation (no double
   spends, inputs >= outputs, coinbase subsidy, script checks via `verifySpend`).
-- Node behaviour (see decision 1): mempool acceptance and fee-rate ordering,
+- Node behaviour (see ADR 0002): mempool acceptance and fee-rate ordering,
   block assembly, mining at regtest difficulty, wallets (key generation,
   P2PKH/P2WPKH addresses, coin selection, signing).
 - Exposed through `ChainSource`, so the Explore components render the sandbox
@@ -159,7 +159,7 @@ A small format for guided experiments, plus the first three:
 2. *The stuck transaction* (low fee waits; replace-by-fee, BIP125, unsticks it)
 3. *Break a signature* (change one byte; see exactly which check fails)
 
-Each is hypothesis, action, observation, explanation. See decision 3.
+Each is hypothesis, action, observation, explanation. See ADR 0004.
 
 - **Done when:** all three can be played through in the UI, and each also runs
   as an automated headless test.
@@ -229,48 +229,9 @@ sandbox starts to feel too far away, M7 is the easiest one to defer.
 
 ## Decisions to make
 
-Each has a recommendation. Push back on any of them.
+Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-**1. Where does the sandbox's node logic live?** *Decided.*
-Consensus rules (validate block, UTXO set) stay in `engine`, a pure, Core-like
-library. Node behaviour that is *not* consensus (mempool policy, mining loop,
-wallets) lives in a fourth package, `sim/`, which builds on `engine` and reaches
-the UI through `data/`. Dependency direction: `app` -> `data` -> `sim` -> `engine`.
-
-**2. How is chain state represented?**
-Recommendation: immutable, serializable state plus pure functions
-(`applyBlock(state, block) -> state`). That gives you for free: a rewind button
-(great for experiments), reorg demos, save/restore, sharing a scenario in a link,
-and simple headless tests. Cost: care with performance; fine at sandbox sizes.
-
-**3. How are experiments defined?**
-Recommendation: declarative TypeScript objects (setup state, steps, checks over
-chain state, explanation text), run by one engine for both the UI and automated
-tests. So an experiment that stops working fails CI.
-
-**4. How does the three-level view stay honest?**
-Recommendation: the parsers themselves emit field spans, rather than a separate
-"explainer" that re-derives them. Beginner text is attached to field names.
-Prevents the explanation drifting from the real bytes.
-
-**5. Safety rails.**
-Recommendation: sandbox keys are test-only and stay in the browser; addresses use
-the regtest prefix (`bcrt1...`); reject anything that looks like a mainnet key or
-address; a visible "test only" banner. The README states plainly that this is an
-educational tool, not for real funds.
-
-**6. Deploy where and when?**
-Recommendation: a static host (GitHub Pages or Cloudflare Pages) right after M2.
-There is no backend to run, and public feedback early is valuable.
-
-**7. Data source.**
-Recommendation: public mempool.space API at first, behind `ChainSource` so it
-can be swapped for your own node or another Esplora instance. Cache aggressively
-and be gentle with requests.
-
-*Update (ADR 0001):* the real-node goal was dropped, so `ChainSource` keeps its small read-only shape. The write
-methods once planned (broadcast, mine) are not being added. It is still neutral enough that a node source could be
-added later.
+None open right now. Decisions made so far: ADR 0001 to 0010.
 
 ## Testing strategy
 
@@ -291,13 +252,3 @@ added later.
 - **API dependence.** Rate limits, CORS, or outages on the public API.
   Mitigation: verify in M1, cache, keep the `ChainSource` seam.
 - **Taproot size.** Mitigation: its own milestone, after the sandbox works.
-
-## Decided with the author
-
-- **Learning priority: scripts and signatures.** Reflected in the milestone order above.
-- **Real node path:** ~~yes~~ **dropped** (ADR 0001, 2026-12-13): not worth it for a beginner-focused site; a developer tool would be a separate project.
-- **Beginner copy:** Claude writes the first drafts; the author reviews and edits.
-  Keep copy in a few content files (one per topic), separate from components, so it
-  is easy to review as plain text.
-- **Fourth package `sim/`:** yes (decision 1).
-- **Deploy after M2:** yes, as a static site.

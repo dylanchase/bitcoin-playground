@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-13
-- **Supersedes:** the earlier decision "Real node path: yes" (docs/PLAN.md, decision 7 and "Decided with the author")
+- **Supersedes:** the earlier decision "Real node path: yes" (formerly in docs/PLAN.md, decision 7 and "Decided with the author"; the data-source part is now ADR 0008)
 
 ## Context
 M8 originally included an optional connection to a real regtest `bitcoind`, as another `ChainSource`, for a developer

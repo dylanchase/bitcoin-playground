@@ -4,3 +4,6 @@ dist
 .DS_Store
 .env
 .env.*
+
+# Notes for the next coding session, rewritten after each merge (see CLAUDE.md)
+docs/HANDOFF.md
