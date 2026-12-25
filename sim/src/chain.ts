@@ -140,6 +140,19 @@ export interface ChainOptions {
    * may be replaced. Simplified: BIP125's inherited signalling (a child of a signalling parent) is not modelled.
    */
   fullRbf?: boolean;
+  /**
+   * The lowest fee rate, in sat/vB, this node relays (policy). It is also the extra rate a replacement must pay for its own
+   * size. Default `MIN_RELAY_FEE_RATE` (1), Bitcoin Core's long-standing default. Fractional values are allowed: the real
+   * network relays payments well below 1 sat/vB (the mempool held many at 0.1 in December 2026), so a recreated scenario
+   * uses the lowest rate seen in the real mempool.
+   */
+  minRelayFeeRate?: number;
+  /**
+   * The largest block this node's miner builds, in weight units (policy, not consensus: blocks from others may be bigger, up
+   * to `MAX_BLOCK_WEIGHT`). Default `MAX_BLOCK_WEIGHT`. A smaller value shows payments waiting their turn. `mine()` can
+   * still override it per call.
+   */
+  blockMaxWeight?: number;
 }
 
 // ----------------------------------------------------------------------------- constants
@@ -147,10 +160,11 @@ export interface ChainOptions {
 export const COINBASE_MATURITY = 100;
 export const MAX_BLOCK_WEIGHT = 4_000_000;
 export const MAX_MONEY = 2_100_000_000_000_000n;
-/** A node will not relay a transaction paying less than this many satoshis per virtual byte. */
+/** The default minimum relay fee: a node will not relay a transaction paying less than this many satoshis per virtual byte. See `ChainOptions.minRelayFeeRate`. */
 export const MIN_RELAY_FEE_RATE = 1;
 const MAX_STANDARD_TX_WEIGHT = 400_000;
-const COINBASE_RESERVED_WEIGHT = 8_000;
+/** Weight kept free in every block for the coinbase transaction. A block's payments get `blockMaxWeight` minus this. */
+export const COINBASE_RESERVED_WEIGHT = 8_000;
 const MEDIAN_TIME_SPAN = 11;
 const LOCKTIME_THRESHOLD = 500_000_000;
 
@@ -192,10 +206,18 @@ export class SandboxChain {
   /** Every time the chain switched branches. */
   readonly reorgs: ReorgEvent[] = [];
   private _fullRbf: boolean;
+  /** The lowest fee rate this node relays, in sat/vB. See `ChainOptions.minRelayFeeRate`. */
+  readonly minRelayFeeRate: number;
+  /** The largest block this node's miner builds, in weight units. See `ChainOptions.blockMaxWeight`. */
+  readonly blockMaxWeight: number;
 
   constructor(options: ChainOptions = {}) {
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
     this._fullRbf = options.fullRbf ?? true;
+    this.minRelayFeeRate = options.minRelayFeeRate ?? MIN_RELAY_FEE_RATE;
+    if (!(this.minRelayFeeRate >= 0)) throw new Error("minRelayFeeRate must be zero or more");
+    this.blockMaxWeight = Math.min(options.blockMaxWeight ?? MAX_BLOCK_WEIGHT, MAX_BLOCK_WEIGHT);
+    if (!(this.blockMaxWeight > COINBASE_RESERVED_WEIGHT)) throw new Error(`blockMaxWeight must be more than the ${COINBASE_RESERVED_WEIGHT} kept for the coinbase`);
     this.coinbaseMaturity = options.coinbaseMaturity ?? COINBASE_MATURITY;
     // The first block pays its 50 coins to an unspendable output, as the real genesis block does.
     const message = new TextEncoder().encode("Bitcoin Playground sandbox");
@@ -374,8 +396,11 @@ export class SandboxChain {
       }
     }
     const feeRate = Number(fee) / size.vsize;
-    if (feeRate < MIN_RELAY_FEE_RATE) {
-      return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). Nodes require at least ${MIN_RELAY_FEE_RATE} sat/vB, or ${sats(BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize)))} for this one.` };
+    const floor = this.minRelayFeeRate;
+    // In whole satoshis. The epsilon keeps float error (0.1 × 130 = 13.000000000000002) from asking for one more.
+    const floorFee = (vsize: number) => Math.ceil(floor * vsize - 1e-9);
+    if (Number(fee) < floorFee(size.vsize)) {
+      return { ok: false, code: "fee-too-low", reason: `The fee is ${sats(fee)} for ${size.vsize} virtual bytes (${feeRate.toFixed(2)} sat/vB). This node requires at least ${floor} sat/vB, or ${sats(BigInt(floorFee(size.vsize)))} for this one.` };
     }
 
     // Replacement fee rules (from BIP125, and the same under full RBF). Without these, anyone could cheaply flood the network by replacing and replacing.
@@ -388,9 +413,9 @@ export class SandboxChain {
       if (feeRate <= oldRate) {
         return { ok: false, code: "replacement-fee-too-low", reason: `The replacement pays ${feeRate.toFixed(2)} sat/vB, but what it replaces pays ${oldRate.toFixed(2)}. A replacement must pay a higher rate, or miners would have no reason to prefer it.` };
       }
-      const needed = oldFees + BigInt(Math.ceil(MIN_RELAY_FEE_RATE * size.vsize));
+      const needed = oldFees + BigInt(floorFee(size.vsize));
       if (fee < needed) {
-        return { ok: false, code: "replacement-fee-too-low", reason: `The replacement pays ${sats(fee)} in total. It must pay at least ${sats(needed)}: everything the old one(s) paid (${sats(oldFees)}), plus ${MIN_RELAY_FEE_RATE} sat/vB for its own size, so that replacing costs something and cannot be used to spam the network.` };
+        return { ok: false, code: "replacement-fee-too-low", reason: `The replacement pays ${sats(fee)} in total. It must pay at least ${sats(needed)}: everything the old one(s) paid (${sats(oldFees)}), plus ${floor} sat/vB for its own size, so that replacing costs something and cannot be used to spam the network.` };
       }
       for (const e of evict) {
         this.mempool.delete(e);
@@ -497,7 +522,7 @@ export class SandboxChain {
   mine(payTo: Uint8Array, count = 1, options: { maxWeight?: number } = {}): SandboxBlock[] {
     const added: SandboxBlock[] = [];
     for (let n = 0; n < count; n++) {
-      const verdict = this.connectBlock(this.assemble(payTo, this.selectTransactions(options.maxWeight)));
+      const verdict = this.connectBlock(this.assemble(payTo, this.selectTransactions(options.maxWeight ?? this.blockMaxWeight)));
       if (!verdict.ok) throw new Error(`our own block was rejected: ${verdict.reason}`);
       added.push(verdict.block);
     }
@@ -509,7 +534,7 @@ export class SandboxChain {
    * Picks transactions for the next block, highest fee rate first. A transaction that spends another
    * unconfirmed one must come after it, so those wait until their parent is in.
    */
-  selectTransactions(maxWeight: number = MAX_BLOCK_WEIGHT): Transaction[] {
+  selectTransactions(maxWeight: number = this.blockMaxWeight): Transaction[] {
     const budget = Math.min(maxWeight, MAX_BLOCK_WEIGHT) - COINBASE_RESERVED_WEIGHT;
     const ranked = [...this.mempool.values()].sort((a, b) => b.feeRate - a.feeRate || a.time - b.time);
     const chosen: MempoolEntry[] = [];
@@ -659,7 +684,15 @@ export class SandboxChain {
    * hand each other blocks: that is how a rival branch is made.
    */
   fork(atHeight: number = this.height, options: Partial<ChainOptions> = {}): SandboxChain {
-    const copy = new SandboxChain({ now: this.now, coinbaseMaturity: this.coinbaseMaturity, fullRbf: this._fullRbf, ...options, genesis: this.blocks[0]!.block });
+    const copy = new SandboxChain({
+      now: this.now,
+      coinbaseMaturity: this.coinbaseMaturity,
+      fullRbf: this._fullRbf,
+      minRelayFeeRate: this.minRelayFeeRate,
+      blockMaxWeight: this.blockMaxWeight,
+      ...options,
+      genesis: this.blocks[0]!.block,
+    });
     for (let h = 1; h <= atHeight; h++) {
       const result = copy.submitBlock(this.blocks[h]!.block);
       if (!result.ok) throw new Error(`could not copy block ${h}: ${result.reason}`);

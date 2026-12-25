@@ -48,11 +48,13 @@ export function createMempoolSpaceFeeMarket(options: Options = {}): FeeMarketSou
         status: s.confirmed ? { confirmed: true, height: s.block_height!, hash: s.block_hash!, time: s.block_time! } : { confirmed: false },
       };
     },
-    async getEffectiveFeeRate(txid) {
+    async getCpfp(txid) {
       const res = await get(`/v1/cpfp/${txid}`);
       if (!res) return null;
-      const body = (await res.json()) as { effectiveFeePerVsize?: number };
-      return body.effectiveFeePerVsize ?? null;
+      const body = (await res.json()) as { effectiveFeePerVsize?: number; ancestors?: unknown[]; descendants?: unknown[]; bestDescendant?: unknown };
+      // `descendants` can be empty while `bestDescendant` names one child, so count that one.
+      const descendants = body.descendants?.length ? body.descendants.length : body.bestDescendant ? 1 : 0;
+      return { effectiveRate: body.effectiveFeePerVsize ?? null, ancestors: body.ancestors?.length ?? 0, descendants };
     },
     async getFirstSeen(txid) {
       const res = await get(`/v1/transaction-times?txId[]=${txid}`);

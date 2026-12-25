@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document. Last updated after M8.3 (teaching full RBF). M8.4 and M8.5 are left.
+A living document. Last updated after M8.4 (recreate a real stuck transaction). M8.5 is left.
 
 ## Goals
 
@@ -216,6 +216,12 @@ replacements; detectors in `engine/src/interesting.ts`, lookups in `data/src/int
 a new experiment "Not replaceable?" shows the same payment refused and then replaced (ADR 0012), and the "Try to cheat"
 panel can send a payment that does not signal.
 
+**M8.4 built** (recreate a real stuck transaction): a "Recreate in sandbox" button on a watched payment and on the
+Decode page builds a sandbox chain where a lookalike waits in the same place in line, behind a scaled crowd at real
+fee rates, with a readout of the cheapest bump into the next block (`sim/src/recreate.ts`, `app/src/Recreate.tsx`).
+The minimum relay fee and the miner's block size became chain options (ADRs 0013 and 0014); the model is ADR 0015 and
+the fetching ADR 0016.
+
 Scoped into five tickets (specs in `docs/specs/`): fee levels and watch-a-transaction (#1), interesting
 transactions including recent replacements (#2), teaching full RBF (#3), recreate a real stuck transaction in the
 sandbox (#4), and child-pays-for-parent (#5). The projected-blocks picture is deliberately not built, to avoid copying
@@ -240,7 +246,7 @@ sandbox starts to feel too far away, M7 is the easiest one to defer.
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-None open right now. Decisions made so far: ADR 0001 to 0012.
+None open right now. Decisions made so far: ADR 0001 to 0016.
 
 ## Testing strategy
 

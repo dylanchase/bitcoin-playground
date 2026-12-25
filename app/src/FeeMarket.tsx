@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   CONFIRMATIONS_SHOWN,
   checkTxid,
-  createMempoolCache,
-  createMempoolSpaceFeeMarket,
   feeBands,
   feeLevels,
   marketMood,
@@ -31,10 +29,9 @@ import {
   WATCH_MISSING,
 } from "./content/feeMarket";
 import { formatBytes, formatTime, shortHex, timeAgo } from "./format";
+import { market, mempoolCache } from "./source";
+import { RecreateButton, type PreparedScenario } from "./Recreate";
 
-const market = createMempoolSpaceFeeMarket();
-/** One shared snapshot of the mempool, so the fee table and a watched payment agree and the API is asked about once a minute. */
-const mempoolCache = createMempoolCache(market);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const REFRESH_MS = 60_000;
 
@@ -55,6 +52,7 @@ export function FeeMarket({
   onDecode,
   onOpenBlock,
   onOpenExperiments,
+  onOpenScenario,
 }: {
   /** Start watching this payment (from the Decode page). A new `n` means a new request. */
   request?: { txid: string; n: number } | null;
@@ -63,12 +61,13 @@ export function FeeMarket({
   onDecode: (txid: string) => void;
   onOpenBlock: (hash: string, height: number) => void;
   onOpenExperiments: () => void;
+  onOpenScenario: (p: PreparedScenario) => void;
 }) {
   return (
     <section>
       <h2>Fee market</h2>
       <p>{FEE_MARKET_INTRO}</p>
-      <WatchPanel request={request} onRequestHandled={onRequestHandled} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />
+      <WatchPanel request={request} onRequestHandled={onRequestHandled} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} onOpenScenario={onOpenScenario} />
       <FeeLevels onOpenExperiments={onOpenExperiments} />
       <details className="glossary">
         <summary>Words used on this page</summary>
@@ -206,7 +205,7 @@ function useWatch(txid: string | null): { state: WatchState | null; refresh: () 
   return { state, refresh: () => watchRef.current?.refresh() };
 }
 
-function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenExperiments }: { request?: { txid: string; n: number } | null; onRequestHandled?: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { request?: { txid: string; n: number } | null; onRequestHandled?: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void; onOpenScenario: (p: PreparedScenario) => void }) {
   const [text, setText] = useState("");
   const [txid, setTxid] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -257,7 +256,7 @@ function WatchPanel({ request, onRequestHandled, onDecode, onOpenBlock, onOpenEx
         )}
       </form>
       {problem && <p className="error">{problem}</p>}
-      {state && txid && <WatchStatus state={state} txid={txid} onRefresh={refresh} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} />}
+      {state && txid && <WatchStatus state={state} txid={txid} onRefresh={refresh} onDecode={onDecode} onOpenBlock={onOpenBlock} onOpenExperiments={onOpenExperiments} onOpenScenario={onOpenScenario} />}
     </>
   );
 }
@@ -271,7 +270,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExperiments }: { state: WatchState; txid: string; onRefresh: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void }) {
+function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExperiments, onOpenScenario }: { state: WatchState; txid: string; onRefresh: () => void; onDecode: (txid: string) => void; onOpenBlock: (hash: string, height: number) => void; onOpenExperiments: () => void; onOpenScenario: (p: PreparedScenario) => void }) {
   const updated = (t: number) => (
     <p className="small">
       Checked {timeAgo(t / 1000)}. It checks again by itself. <button onClick={onRefresh}>Check now</button>
@@ -322,7 +321,7 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
     );
   }
 
-  const { info, feeRate, effectiveRate, position, firstSeen, nextBlockRate } = state;
+  const { info, feeRate, effectiveRate, relatives, position, firstSeen, nextBlockRate } = state;
   const helped = Math.abs(effectiveRate - feeRate) / feeRate > 0.01;
   return (
     <div className="card">
@@ -341,6 +340,7 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
       </dl>
       <p className="small">{WAIT_CAVEAT}</p>
       {position.lastBlock > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={onOpenExperiments}>Open the experiments</button></p>}
+      <RecreateButton known={{ txid, info, effectiveRate, relatives }} onOpen={onOpenScenario} />
       {decode}
       {updated(state.updatedAt)}
     </div>
