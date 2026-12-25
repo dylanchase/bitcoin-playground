@@ -100,3 +100,29 @@ export {
   targetToBits,
 } from "./block";
 export type { Block, BlockAnalysis, BlockCheck, BlockHeader, DifficultyContext, DifficultyVerdict, MerkleBranch, MerkleRoot, ProofOfWork } from "./block";
+export {
+  ANTI_FEE_SNIPING_WINDOW,
+  BIG_MOVER_MIN_SATS,
+  COMMON_MULTISIG,
+  emptyCounts,
+  mergeCounts,
+  LARGE_WITNESS_BYTES,
+  lockTimeKind,
+  LOCKTIME_THRESHOLD,
+  LOCKTIME_TINY,
+  MANY_INPUTS,
+  MANY_OUTPUTS,
+  MESSAGE_TEXT_MAX,
+  OLD_OP_RETURN_LIMIT,
+  opReturnPayload,
+  printableText,
+  readOpReturn,
+  revealedScript,
+  scanBlock,
+  scanTransaction,
+  SPENDS_KEPT,
+  taprootScriptSpend,
+  timelocksIn,
+  wordCount,
+} from "./interesting";
+export type { BlockCounts, BlockScan, Finding, FindingKind, MultisigWrapper, OpReturnMessage, ScriptOddity, ScriptWrapper } from "./interesting";

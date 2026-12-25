@@ -6,13 +6,14 @@ import { ExperimentsPage } from "./ExperimentsPage";
 import { SandboxPanel, useChain } from "./SandboxPanel";
 import { BlockExplorer } from "./BlockExplorer";
 import { FeeMarket } from "./FeeMarket";
+import { Interesting } from "./Interesting";
 import { ScriptLab } from "./ScriptLab";
 import { SpendViewer } from "./SpendViewer";
 import { TransactionDecoder } from "./TransactionDecoder";
 import type { ViewMode } from "./ViewToggle";
 
 type Section = "explore" | "sandbox";
-type Tool = "blocks" | "fees" | "decode" | "spend";
+type Tool = "blocks" | "fees" | "interesting" | "decode" | "spend";
 type SandboxTool = "experiments" | "chain" | "blocks" | "decode" | "lab";
 
 export function App() {
@@ -32,6 +33,15 @@ export function App() {
   const openBlock = (hash: string, height: number) => {
     setBlockRequest((old) => ({ hash, height, n: (old?.n ?? 0) + 1 }));
     setTool("blocks");
+  };
+  const [spendRequest, setSpendRequest] = useState<{ txid: string; input: number; n: number } | null>(null);
+  const stepThrough = (txid: string, input: number) => {
+    setSpendRequest((old) => ({ txid, input, n: (old?.n ?? 0) + 1 }));
+    setTool("spend");
+  };
+  const openExperiments = () => {
+    setSection("sandbox");
+    setSandboxTool("experiments");
   };
   const [mode, setMode] = useState<ViewMode>("beginner");
 
@@ -70,6 +80,9 @@ export function App() {
               <button aria-pressed={tool === "fees"} onClick={() => setTool("fees")}>
                 Fee market
               </button>
+              <button aria-pressed={tool === "interesting"} onClick={() => setTool("interesting")}>
+                Interesting
+              </button>
               <button aria-pressed={tool === "spend"} onClick={() => setTool("spend")}>
                 Step through a spend
               </button>
@@ -84,13 +97,11 @@ export function App() {
                 onRequestHandled={() => setWatchRequest(null)}
                 onDecode={openTx}
                 onOpenBlock={openBlock}
-                onOpenExperiments={() => {
-                  setSection("sandbox");
-                  setSandboxTool("experiments");
-                }}
+                onOpenExperiments={openExperiments}
               />
             )}
-            {tool === "spend" && <SpendViewer />}
+            {tool === "interesting" && <Interesting onDecode={openTx} onStepThrough={stepThrough} onOpenBlock={openBlock} onOpenExperiments={openExperiments} />}
+            {tool === "spend" && <SpendViewer request={spendRequest} onRequestHandled={() => setSpendRequest(null)} />}
             {tool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={txRequest} onRequestHandled={() => setTxRequest(null)} onWatch={watchTx} />}
           </>
         ) : (

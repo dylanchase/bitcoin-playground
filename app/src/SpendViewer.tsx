@@ -21,7 +21,15 @@ const MAX_TAPROOT_LOOKUPS = 30;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function SpendViewer() {
+export function SpendViewer({
+  request,
+  onRequestHandled,
+}: {
+  /** Load this transaction and show this input (for example from the Interesting page). A new `n` means a new request. */
+  request?: { txid: string; input: number; n: number } | null;
+  /** Called once the request has been acted on, so it is not replayed when this page is opened again. */
+  onRequestHandled?: () => void;
+} = {}) {
   const [txidText, setTxidText] = useState("");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [inputIndex, setInputIndex] = useState(0);
@@ -42,7 +50,7 @@ export function SpendViewer() {
     try {
       const tx = await fetchTransaction(source, clean);
       setResult(null);
-      setInputIndex(input);
+      setInputIndex(Math.min(input, tx.inputs.length - 1));
       setLoaded({ txid: clean, tx });
     } catch (e) {
       setLoaded(null);
@@ -52,6 +60,12 @@ export function SpendViewer() {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!request) return;
+    void load(request.txid, request.input);
+    onRequestHandled?.();
+  }, [request?.n]);
 
   // Whenever the chosen input changes, look up what it spends and run the scripts.
   useEffect(() => {
