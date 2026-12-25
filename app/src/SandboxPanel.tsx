@@ -1,7 +1,10 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   buildPayment,
+  CROWD_SCRIPTS,
+  LOOKALIKE_RECIPIENTS,
   createMultisigWallet,
+  projectedBlocks,
   createWallet,
   signalsReplaceable,
   spendableCoins,
@@ -12,11 +15,13 @@ import {
   type Wallet,
 } from "@playground/sim";
 import { bytesToHex as hex, txid as txidOf } from "@playground/engine";
-import { DOUBLE_SPEND_HELP, FEE_HELP, lastPaymentSignal, RBF_LABELS, RBF_RULES, REPLACEABLE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import { BLOCK_COLUMN, BLOCK_COLUMN_HELP, BLOCK_LATER, CROWD_NAME, DATA_OUTPUT, DOUBLE_SPEND_HELP, feeHelp, lastPaymentSignal, moreOutputs, SOMEONE, RBF_LABELS, RBF_RULES, REPLACEABLE_HELP, SHARED_WALLET_HELP, SANDBOX_INTRO, SANDBOX_STEPS } from "./content/sandbox";
+import { formatRate } from "./content/feeMarket";
 import { formatBtc, shortHex } from "./format";
+import { ScenarioCard, type PreparedScenario } from "./Recreate";
 
 /** Single-key wallets, then wallets that several people share. */
-export const PERSONAL_WALLETS: Wallet[] = [createWallet("alice"), createWallet("bob"), createWallet("carol")];
+export const PERSONAL_WALLETS: Wallet[] = [createWallet("alice"), createWallet("bob"), createWallet("carol"), createWallet("alice", "p2pkh")];
 export const SHARED_WALLETS: Wallet[] = [
   createWallet("carol", "p2tr"),
   createMultisigWallet(["alice", "bob"], 2),
@@ -45,17 +50,30 @@ type Outcome =
   | { kind: "rejected"; reason: string; what: string }
   | { kind: "error"; message: string };
 
-export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain; onReset: () => void; onDecode: (txid: string) => void }) {
+export function SandboxPanel({
+  chain,
+  onReset,
+  onDecode,
+  scenario,
+}: {
+  chain: SandboxChain;
+  onReset: () => void;
+  onDecode: (txid: string) => void;
+  /** A recreated real situation playing on this chain, if any. */
+  scenario?: PreparedScenario | null;
+}) {
   useChain(chain);
   const [miner, setMiner] = useState("alice");
-  const [from, setFrom] = useState("alice");
+  const [from, setFrom] = useState(scenario?.scenario.wallet.name ?? "alice");
   const [to, setTo] = useState("bob");
   const [custom, setCustom] = useState("");
   const [amount, setAmount] = useState("1");
   const [feeRate, setFeeRate] = useState("2");
   const [replaceable, setReplaceable] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [last, setLast] = useState<Payment | null>(null);
+  const [last, setLast] = useState<Payment | null>(scenario?.scenario.payment ?? null);
+  /** The scenario's lookalike, as it is now: a replacement takes its place. */
+  const [lookalike, setLookalike] = useState<Payment | null>(scenario?.scenario.payment ?? null);
   const [signing, setSigning] = useState<Record<string, string[]>>({}); // wallet name -> who signs
 
   const mine = (wallet: Wallet, n: number) => {
@@ -105,7 +123,11 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         replaceable,
       });
       const verdict = chain.submitTransaction(attempt.tx);
-      if (verdict.ok) setLast(attempt);
+      if (verdict.ok) {
+        setLast(attempt);
+        // Replacing the scenario's lookalike this way still leaves a lookalike to follow: the new version.
+        if (lookalike && verdict.replaced.includes(txidOfPayment(lookalike))) setLookalike(attempt);
+      }
       setOutcome(
         verdict.ok
           ? { kind: "sent", payment: attempt, txid: verdict.txid, replaced: verdict.replaced.length }
@@ -118,7 +140,11 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
 
   const pending = last && chain.mempool.has(txidOfPayment(last));
   const mempool = [...chain.mempool.values()].sort((a, b) => b.feeRate - a.feeRate);
-  const nameOf = (script: Uint8Array) => SANDBOX_WALLETS.find((w) => hex(w.script) === hex(script))?.name;
+  const nameOf = (script: Uint8Array) =>
+    SANDBOX_WALLETS.find((w) => hex(w.script) === hex(script))?.name ??
+    (scenario ? (LOOKALIKE_RECIPIENTS.find((w) => hex(w.script) === hex(script))?.name ?? (CROWD_SCRIPTS.some((c) => hex(c) === hex(script)) ? CROWD_NAME : undefined)) : undefined);
+  const lookalikeId = lookalike ? txidOfPayment(lookalike) : null;
+  const projected = scenario ? projectedBlocks(chain) : null;
 
   return (
     <section>
@@ -151,6 +177,18 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
         )}
         <button onClick={onReset}>Start over</button>
       </div>
+
+      {scenario && lookalike && (
+        <ScenarioCard
+          chain={chain}
+          prepared={scenario}
+          payment={lookalike}
+          onReplaced={(p) => {
+            setLookalike(p);
+            setLast(p);
+          }}
+        />
+      )}
 
       <h3>Wallets</h3>
       <div className="wallets">{PERSONAL_WALLETS.map((w) => <WalletCard key={w.name} chain={chain} wallet={w} />)}</div>
@@ -197,7 +235,7 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
           {signers.length < fromWallet.required && <span className="small bad-text">Not enough: the node should refuse this.</span>}
         </div>
       )}
-      <details className="glossary"><summary>What is a fee?</summary><p>{FEE_HELP}</p></details>
+      <details className="glossary"><summary>What is a fee?</summary><p>{feeHelp(chain.minRelayFeeRate)}</p></details>
 
       {outcome?.kind === "sent" && (
         <div className="verdict ok">
@@ -225,18 +263,19 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
       ) : (
         <table className="spans">
           <thead>
-            <tr><th>Transaction</th><th>From → to</th><th>Fee</th><th>Rate</th><th>Size</th><th /></tr>
+            <tr><th>Transaction</th><th>From → to</th><th>Fee</th><th>Rate</th><th>Size</th>{projected && <th>{BLOCK_COLUMN}</th>}<th /></tr>
           </thead>
           <tbody>
             {mempool.map((e) => (
-              <tr key={e.txid}>
+              <tr key={e.txid} className={e.txid === lookalikeId ? "on" : undefined}>
                 <td><code title={e.txid}>{shortHex(e.txid, 8)}</code></td>
                 <td>
-                  {e.tx.inputs.length} in → {e.tx.outputs.map((o) => `${formatBtc(o.value)} to ${nameOf(o.scriptPubKey) ?? "someone"}`).join(", ")}
+                  {e.tx.inputs.length} in → {describeOutputs(e.tx.outputs, nameOf)}
                 </td>
                 <td>{e.fee.toLocaleString("en-US")} sat</td>
-                <td>{e.feeRate.toFixed(1)} sat/vB</td>
+                <td>{formatRate(e.feeRate)}</td>
                 <td>{e.vsize} vB</td>
+                {projected && <td title={BLOCK_COLUMN_HELP}>{projected.get(e.txid) ?? BLOCK_LATER}</td>}
                 <td><button onClick={() => onDecode(e.txid)}>Decode</button></td>
               </tr>
             ))}
@@ -271,6 +310,13 @@ export function SandboxPanel({ chain, onReset, onDecode }: { chain: SandboxChain
 }
 
 const txidOfPayment = (p: Payment) => txidOf(p.tx);
+
+/** "1.0 to bob, 0.2 to alice", and past three outputs "… and 35 more". A data output (OP_RETURN) carries no coins. */
+function describeOutputs(outputs: { value: bigint; scriptPubKey: Uint8Array }[], nameOf: (s: Uint8Array) => string | undefined): string {
+  const one = (o: { value: bigint; scriptPubKey: Uint8Array }) => (o.scriptPubKey[0] === 0x6a ? DATA_OUTPUT : `${formatBtc(o.value)} to ${nameOf(o.scriptPubKey) ?? SOMEONE}`);
+  if (outputs.length <= 3) return outputs.map(one).join(", ");
+  return `${outputs.slice(0, 2).map(one).join(", ")} ${moreOutputs(outputs.length - 2)}`;
+}
 
 function WalletCard({ chain, wallet: w }: { chain: SandboxChain; wallet: Wallet }) {
   const b = walletBalance(chain, w);

@@ -6,13 +6,21 @@ export interface FeeMarketSource {
   getMempool(): Promise<MempoolSummary>;
   /** null if the network does not know the transaction (never seen, replaced or dropped). */
   getTransaction(txid: string): Promise<TxInfo | null>;
-  /** The fee rate that counts when parents and children are taken together (child-pays-for-parent). */
-  getEffectiveFeeRate(txid: string): Promise<number | null>;
+  /** Child-pays-for-parent: the fee rate that counts when parents and children are taken together, and how many there are. */
+  getCpfp(txid: string): Promise<CpfpInfo | null>;
   /** When the network first saw the transaction, in unix seconds. */
   getFirstSeen(txid: string): Promise<number | null>;
   /** The transaction that replaced this one, if it was replaced. */
   getReplacement(txid: string): Promise<string | null>;
   getTipHeight(): Promise<number>;
+}
+
+export interface CpfpInfo {
+  /** null when the network does not give one. */
+  effectiveRate: number | null;
+  /** Unconfirmed transactions it spends from, and that spend from it. */
+  ancestors: number;
+  descendants: number;
 }
 
 export interface TxInfo {
@@ -37,6 +45,8 @@ export type WatchState =
       feeRate: number;
       /** The rate that counts, with unconfirmed parents and children taken into account. */
       effectiveRate: number;
+      /** How many unconfirmed parents and children it has, or null if that could not be found out. */
+      relatives: { ancestors: number; descendants: number } | null;
       position: QueuePosition;
       /** The lowest fee rate that would put a payment in the next block right now. */
       nextBlockRate: number;
@@ -79,10 +89,11 @@ export async function observeTransaction(txid: string, deps: Observe): Promise<W
     return { kind: "confirmed", info, height, hash, time, confirmations: Math.max(1, tip - height + 1), updatedAt: now() };
   }
   const feeRate = info.fee / info.vsize;
-  const [effective, histogram] = await Promise.all([source.getEffectiveFeeRate(txid).catch(() => null), deps.histogram()]);
-  const effectiveRate = effective ?? feeRate;
+  const [cpfp, histogram] = await Promise.all([source.getCpfp(txid).catch(() => null), deps.histogram()]);
+  const effectiveRate = cpfp?.effectiveRate ?? feeRate;
+  const relatives = cpfp ? { ancestors: cpfp.ancestors, descendants: cpfp.descendants } : null;
   const firstSeen = deps.previous?.kind === "pending" ? deps.previous.firstSeen : await source.getFirstSeen(txid).catch(() => null);
-  return { kind: "pending", info, feeRate, effectiveRate, position: queuePosition(histogram, effectiveRate), nextBlockRate: feeLevels(histogram, [1])[0]!.rate, firstSeen, updatedAt: now() };
+  return { kind: "pending", info, feeRate, effectiveRate, relatives, position: queuePosition(histogram, effectiveRate), nextBlockRate: feeLevels(histogram, [1])[0]!.rate, firstSeen, updatedAt: now() };
 }
 
 export interface WatchOptions {

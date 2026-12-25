@@ -22,7 +22,19 @@ export const SANDBOX_STEPS: { title: string; text: string }[] = [
 ];
 
 export const FEE_HELP =
-  "The fee is not a separate field: it is whatever the inputs bring in that the outputs do not take out. A miner keeps it. Fees are charged by size, not by amount: sending a million dollars costs the same as sending one, but a transaction with more inputs is bigger and costs more. 'sat/vB' means satoshis per virtual byte; this chain's nodes refuse anything under 1.";
+  "The fee is not a separate field: it is whatever the inputs bring in that the outputs do not take out. A miner keeps it. Fees are charged by size, not by amount: sending a million dollars costs the same as sending one, but a transaction with more inputs is bigger and costs more. 'sat/vB' means satoshis per virtual byte.";
+
+/** Labels for the mempool table. */
+export const CROWD_NAME = "the crowd";
+export const DATA_OUTPUT = "a data output (OP_RETURN)";
+export const SOMEONE = "someone";
+export const moreOutputs = (n: number) => `and ${n} more`;
+export const BLOCK_COLUMN = "Block";
+export const BLOCK_COLUMN_HELP = "The block it would be in if nothing changes: 1 is the next one.";
+export const BLOCK_LATER = "later";
+
+/** The fee help, with this chain's own minimum relay fee. */
+export const feeHelp = (minRelayFeeRate: number) => `${FEE_HELP} This chain's nodes refuse anything under ${minRelayFeeRate} sat/vB.`;
 
 export const DOUBLE_SPEND_HELP =
   "A coin can only be spent once. If you spend the same coin in two different transactions while the first is still waiting, a node keeps one of them. It lets the second replace the first only if the second pays more, both per byte and in total: that is how a stuck payment gets bumped, and it is also how a payment gets redirected. Whether the first one also had to say it may be replaced depends on the node's rule, which you can switch below. Either way, a payment with no confirmations is not final (see the experiments 'Not replaceable?' and 'Rewrite history').";

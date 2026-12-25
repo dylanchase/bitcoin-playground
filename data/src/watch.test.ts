@@ -35,7 +35,7 @@ function fakeSource(script: { tx?: () => TxInfo | null; tip?: number; replacemen
       calls.tx++;
       return script.tx ? script.tx() : null;
     },
-    async getEffectiveFeeRate() {
+    async getCpfp() {
       return null;
     },
     async getFirstSeen() {
@@ -70,9 +70,9 @@ describe("one look at a transaction", () => {
 
   it("uses the child-pays-for-parent rate when there is one", async () => {
     const { source } = fakeSource({ tx: () => pending(280) });
-    source.getEffectiveFeeRate = async () => 12;
+    source.getCpfp = async () => ({ effectiveRate: 12, ancestors: 0, descendants: 1 });
     const state = await observeTransaction(TXID, deps(source));
-    expect(state).toMatchObject({ kind: "pending", feeRate: 2, effectiveRate: 12 });
+    expect(state).toMatchObject({ kind: "pending", feeRate: 2, effectiveRate: 12, relatives: { ancestors: 0, descendants: 1 } });
     if (state.kind === "pending") expect(state.position.block).toBe(1);
   });
 
@@ -244,6 +244,8 @@ describe("the mempool.space client, on recorded real responses", () => {
       if (path === "/v1/transaction-times?txId[]=" + "00".repeat(32)) return json([0]);
       if (path === `/v1/tx/${"11".repeat(32)}/rbf`) return json(rbf);
       if (path === "/blocks/tip/height") return new Response("980070");
+      // Hand-built (labelled): no recorded response with parents and a child. Same fields as the recorded cpfp.json.
+      if (path === `/v1/cpfp/${"44".repeat(32)}`) return json({ ancestors: [{ txid: "aa".repeat(32), fee: 100, weight: 400 }, { txid: "bb".repeat(32), fee: 100, weight: 400 }], bestDescendant: { txid: "cc".repeat(32), fee: 9000, weight: 600 }, descendants: [], effectiveFeePerVsize: 20.5 });
       if (path.startsWith("/v1/cpfp/")) return new Response("{}", { status: 500 });
       return new Response("Transaction not found", { status: 404 });
     }) as typeof fetch,
@@ -262,7 +264,9 @@ describe("the mempool.space client, on recorded real responses", () => {
   });
 
   it("reads the effective rate, first-seen time, replacement and tip", async () => {
-    expect(await source.getEffectiveFeeRate(txPending.txid)).toBeCloseTo(cpfp.effectiveFeePerVsize);
+    const c = await source.getCpfp(txPending.txid);
+    expect(c!.effectiveRate).toBeCloseTo(cpfp.effectiveFeePerVsize);
+    expect(c).toMatchObject({ ancestors: 0, descendants: 0 }); // the recorded payment had none
     expect(await source.getFirstSeen(txPending.txid)).toBe(times[0]);
     expect(await source.getFirstSeen("00".repeat(32))).toBeNull();
     expect(await source.getReplacement("11".repeat(32))).toBe(rbf.replacements.tx.txid);
@@ -270,13 +274,17 @@ describe("the mempool.space client, on recorded real responses", () => {
     expect(await source.getTipHeight()).toBe(980070);
   });
 
+  it("counts unconfirmed parents and children (hand-built response)", async () => {
+    expect(await source.getCpfp("44".repeat(32))).toEqual({ effectiveRate: 20.5, ancestors: 2, descendants: 1 });
+  });
+
   it("throws on a server error, not on a plain not-found", async () => {
-    await expect(source.getEffectiveFeeRate("33".repeat(32))).rejects.toThrow(/500/);
+    await expect(source.getCpfp("33".repeat(32))).rejects.toThrow(/500/);
   });
 
   it("runs a whole observation over the recorded data", async () => {
     const state = await observeTransaction(txPending.txid, { source, histogram: async () => (await source.getMempool()).histogram, now: () => 1 });
-    expect(state).toMatchObject({ kind: "pending", effectiveRate: cpfp.effectiveFeePerVsize, firstSeen: times[0] });
+    expect(state).toMatchObject({ kind: "pending", effectiveRate: cpfp.effectiveFeePerVsize, relatives: { ancestors: 0, descendants: 0 }, firstSeen: times[0] });
     const done = await observeTransaction(txConfirmed.txid, { source, histogram: async () => [], now: () => 1 });
     expect(done).toMatchObject({ kind: "confirmed", confirmations: 980070 - txConfirmed.status.block_height + 1 });
   });

@@ -3,6 +3,7 @@ import { createSandboxSource } from "@playground/data";
 import { REGTEST_BITS } from "@playground/engine";
 import { SandboxChain } from "@playground/sim";
 import { ExperimentsPage } from "./ExperimentsPage";
+import type { PreparedScenario } from "./Recreate";
 import { SandboxPanel, useChain } from "./SandboxPanel";
 import { BlockExplorer } from "./BlockExplorer";
 import { FeeMarket } from "./FeeMarket";
@@ -50,6 +51,19 @@ export function App() {
 
   // The private chain lives here, so it survives switching tabs. "Start over" makes a fresh one.
   const [sandbox, setSandbox] = useState(() => new SandboxChain());
+  /** A recreated real situation, when the sandbox chain is one. `n` makes the panel start fresh for each new chain. */
+  const [scenario, setScenario] = useState<PreparedScenario | null>(null);
+  const [chainN, setChainN] = useState(0);
+  const switchChain = (chain: SandboxChain, prepared: PreparedScenario | null) => {
+    setSandbox(chain);
+    setScenario(prepared);
+    setChainN((n) => n + 1);
+  };
+  const openScenario = (prepared: PreparedScenario) => {
+    switchChain(prepared.scenario.chain, prepared);
+    setSection("sandbox");
+    setSandboxTool("chain");
+  };
   const sandboxVersion = useChain(sandbox);
   const sandboxSource = useMemo(() => createSandboxSource(sandbox), [sandbox]);
   const [sandboxTool, setSandboxTool] = useState<SandboxTool>("experiments");
@@ -101,11 +115,12 @@ export function App() {
                 onDecode={openTx}
                 onOpenBlock={openBlock}
                 onOpenExperiments={() => openExperiments()}
+                onOpenScenario={openScenario}
               />
             )}
             {tool === "interesting" && <Interesting onDecode={openTx} onStepThrough={stepThrough} onOpenBlock={openBlock} onOpenExperiments={openExperiments} />}
             {tool === "spend" && <SpendViewer request={spendRequest} onRequestHandled={() => setSpendRequest(null)} />}
-            {tool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={txRequest} onRequestHandled={() => setTxRequest(null)} onWatch={watchTx} />}
+            {tool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={txRequest} onRequestHandled={() => setTxRequest(null)} onWatch={watchTx} onOpenScenario={openScenario} />}
           </>
         ) : (
           <>
@@ -131,12 +146,14 @@ export function App() {
                 request={experimentRequest}
                 onRequestHandled={() => setExperimentRequest(null)}
                 onOpenChain={(chain) => {
-                  setSandbox(chain);
+                  switchChain(chain, null);
                   setSandboxTool("chain");
                 }}
               />
             )}
-            {sandboxTool === "chain" && <SandboxPanel chain={sandbox} onReset={() => setSandbox(new SandboxChain())} onDecode={decodeInSandbox} />}
+            {sandboxTool === "chain" && (
+              <SandboxPanel key={chainN} chain={sandbox} scenario={scenario} onReset={() => switchChain(new SandboxChain(), null)} onDecode={decodeInSandbox} />
+            )}
             {sandboxTool === "blocks" && (
               <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />
             )}

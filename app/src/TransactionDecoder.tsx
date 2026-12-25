@@ -13,6 +13,7 @@ import type { ChainSource } from "@playground/data";
 import { source as publicSource } from "./source";
 import { TransactionView, type DecodedTransaction } from "./TransactionView";
 import { ViewToggle, type ViewMode } from "./ViewToggle";
+import { RecreateButton, type PreparedScenario } from "./Recreate";
 
 const AUTO_LOOKUP_LIMIT = 10;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -24,6 +25,7 @@ export function TransactionDecoder({
   onRequestHandled,
   source = publicSource,
   onWatch,
+  onOpenScenario,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
@@ -35,6 +37,8 @@ export function TransactionDecoder({
   source?: ChainSource;
   /** Follow this payment on the Fee market page. Only offered for the public network. */
   onWatch?: (txid: string) => void;
+  /** Recreate this payment's place in line in the sandbox. Only offered for the public network. */
+  onOpenScenario?: (p: PreparedScenario) => void;
 }) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
@@ -143,6 +147,9 @@ export function TransactionDecoder({
             <p className="small">
               Is it still unconfirmed? <button onClick={() => onWatch(transactionId(decoded.tx))}>Watch it</button> to see where it sits in line and when it is mined.
             </p>
+          )}
+          {onOpenScenario && !isCoinbase(decoded.tx) && (
+            <RecreateButton key={transactionId(decoded.tx)} known={{ txid: transactionId(decoded.tx), tx: decoded.tx, prevouts }} onOpen={onOpenScenario} />
           )}
           <ViewToggle mode={mode} onChange={setMode} />
           <TransactionView

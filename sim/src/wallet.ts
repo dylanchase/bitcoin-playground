@@ -18,7 +18,7 @@ import {
   type TxInput,
   type TxOutput,
 } from "@playground/engine";
-import { MIN_RELAY_FEE_RATE, dustLimit, type SandboxChain, type Utxo } from "./chain";
+import { MIN_RELAY_FEE_RATE, dustLimit, signalsReplaceable, type SandboxChain, type Utxo } from "./chain";
 import { absoluteTimelockScript, multisigScript, NUMS_INTERNAL_KEY, p2trScript, p2wshScript, relativeTimelockScript, sortKeys, tapMultisigScript, taprootSingleLeaf } from "./scripts";
 import {
   p2pkhScript,
@@ -177,10 +177,19 @@ export function walletBalance(chain: SandboxChain, wallet: Wallet): Balance {
 export interface PaymentRequest {
   /** An address or a locking script. */
   to: string | Uint8Array;
-  /** Satoshis. */
+  /** Satoshis. Ignored for a sweep. */
   amount: bigint;
+  /** More outputs, after the first. One transaction can pay several people. */
+  extraOutputs?: { to: string | Uint8Array; amount: bigint }[];
+  /**
+   * Send everything the coins hold, less the fee and any extra outputs, to `to`, with no change. Needs `coins`. A higher fee
+   * then comes out of what `to` receives.
+   */
+  sweep?: boolean;
   /** Satoshis per virtual byte. */
   feeRate: number;
+  /** Pay exactly this fee, in satoshis, instead of working it out from `feeRate`. Saves signing twice when the size is known. */
+  fee?: bigint;
   /**
    * Spend exactly these coins instead of choosing. This is how to make a deliberate double spend.
    * Without it, coins already being spent by a pending transaction are never chosen.
@@ -208,6 +217,8 @@ export interface Payment {
   inputs: Utxo[];
   /** The change output's index, or null if there was no change. */
   changeIndex: number | null;
+  /** Built as a sweep: the first output took whatever was left. */
+  sweep?: boolean;
 }
 
 const RBF_SEQUENCE = 0xfffffffd; // signals that a later transaction may replace this one (BIP125)
@@ -221,42 +232,59 @@ const RBF_SEQUENCE = 0xfffffffd; // signals that a later transaction may replace
  * build, measure and adjust until it settles.
  */
 export function buildPayment(chain: SandboxChain, wallet: Wallet, request: PaymentRequest): Payment {
-  const { amount, feeRate } = request;
+  const { feeRate } = request;
+  const sweep = request.sweep ?? false;
   const toScript = typeof request.to === "string" ? decodeAddress(request.to) : request.to;
-  if (amount <= 0n) throw new WalletError("Amount must be more than zero.");
-  if (amount < dustLimit(toScript)) throw new WalletError(`${amount} sat is dust: below ${dustLimit(toScript)} sat nodes will not relay it.`);
+  const extras: TxOutput[] = (request.extraOutputs ?? []).map((o) => ({ value: o.amount, scriptPubKey: typeof o.to === "string" ? decodeAddress(o.to) : o.to }));
+  if (sweep && !request.coins) throw new WalletError("A sweep needs the coins to spend.");
+  const checkAmount = (value: bigint, script: Uint8Array) => {
+    if (script[0] === 0x6a && value === 0n) return; // OP_RETURN: a data output carries no coins, and is never spent
+    if (value <= 0n) throw new WalletError("Amount must be more than zero.");
+    if (value < dustLimit(script)) throw new WalletError(`${value} sat is dust: below ${dustLimit(script)} sat nodes will not relay it.`);
+  };
+  if (!sweep) checkAmount(request.amount, toScript);
+  for (const o of extras) checkAmount(o.value, o.scriptPubKey);
   if (feeRate < 0) throw new WalletError("The fee rate cannot be negative.");
+  const extraTotal = extras.reduce((n, o) => n + o.value, 0n);
 
   const pool = request.coins ?? spendableCoins(chain, wallet).sort((a, b) => (a.value < b.value ? 1 : -1)); // biggest first
   if (pool.length === 0) throw new WalletError(describeEmpty(chain, wallet));
   const changeScript = request.changeTo ?? wallet.script;
 
-  let fee = 0n;
+  let fee = request.fee ?? 0n;
   for (let attempt = 0; attempt < 8; attempt++) {
     // Choose coins until they cover the amount and the fee as currently estimated.
     const chosen: Utxo[] = [];
     let have = 0n;
     for (const coin of request.coins ?? pool) {
-      if (have >= amount + fee && !request.coins) break;
+      if (have >= request.amount + extraTotal + fee && !request.coins) break;
       chosen.push(coin);
       have += coin.value;
     }
-    if (have < amount + fee) {
+    // A sweep sends whatever is left: the amount follows the fee.
+    // `amount` is everything the outputs send, the first output's share and the extra outputs together.
+    const amount = sweep ? have - fee : request.amount + extraTotal;
+    if (sweep) {
+      if (amount - extraTotal < dustLimit(toScript)) throw new WalletError(`After a fee of ${fee} sat, only ${amount - extraTotal} sat would be left to send: too little to relay.`);
+    } else if (have < amount + fee) {
       const spendable = spendableCoins(chain, wallet).reduce((n, c) => n + c.value, 0n);
       throw new WalletError(`Not enough coins: sending ${amount} sat plus about ${fee} sat in fees needs ${amount + fee} sat, and this wallet can spend ${request.coins ? have : spendable} sat.`);
     }
 
     const change = have - amount - fee;
-    const outputs: TxOutput[] = [{ value: amount, scriptPubKey: toScript }];
-    const keepChange = change >= dustLimit(changeScript);
+    const outputs: TxOutput[] = [{ value: amount - extraTotal, scriptPubKey: toScript }, ...extras];
+    const keepChange = !sweep && change >= dustLimit(changeScript);
     if (keepChange) outputs.push({ value: change, scriptPubKey: changeScript });
     const tx = sign(wallet, chosen, outputs, request.signers, request.replaceable ?? true);
     const size = transactionSize(tx);
     const needed = BigInt(Math.ceil(feeRate * size.vsize));
     // If the fee we guessed is enough, and not wastefully more than needed (when there is no change to take the slack), we are done.
     const actual = have - outputs.reduce((n, o) => n + o.value, 0n);
-    if (actual >= needed && (keepChange ? actual === needed : true)) {
-      return { tx, fee: actual, vsize: size.vsize, feeRate: Number(actual) / size.vsize, inputs: chosen, changeIndex: keepChange ? 1 : null };
+    // ECDSA signatures vary by a byte from one signing to the next, so with several inputs the size can keep moving. After a
+    // few exact tries, accept paying for up to one extra byte per input.
+    const slack = attempt >= 3 ? BigInt(Math.ceil(feeRate * chosen.length)) : 0n;
+    if (request.fee !== undefined || (actual >= needed && (keepChange || sweep ? actual - needed <= slack : true))) {
+      return { tx, fee: actual, vsize: size.vsize, feeRate: Number(actual) / size.vsize, inputs: chosen, changeIndex: keepChange ? outputs.length - 1 : null, ...(sweep ? { sweep } : {}) };
     }
     fee = needed;
   }
@@ -337,6 +365,9 @@ export { MIN_RELAY_FEE_RATE };
  * a higher fee, taken out of the change. This is how a stuck transaction is "bumped" (replace-by-fee, BIP125).
  */
 export function bumpFee(chain: SandboxChain, wallet: Wallet, original: Payment, feeRate: number): Payment {
-  const pay = original.tx.outputs[0]!;
-  return buildPayment(chain, wallet, { to: pay.scriptPubKey, amount: pay.value, feeRate, coins: original.inputs });
+  // Every output except the change stays as it was. A sweep has no change, so its first output pays the difference.
+  const [pay, ...rest] = original.tx.outputs.filter((_, i) => i !== original.changeIndex);
+  const extraOutputs = rest.map((o) => ({ to: o.scriptPubKey, amount: o.value }));
+  const replaceable = signalsReplaceable(original.tx);
+  return buildPayment(chain, wallet, { to: pay!.scriptPubKey, amount: pay!.value, extraOutputs, feeRate, coins: original.inputs, sweep: original.sweep, replaceable });
 }

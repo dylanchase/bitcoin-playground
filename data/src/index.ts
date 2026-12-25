@@ -7,7 +7,7 @@ export { createSandboxSource } from "./sandboxSource";
 export { BLOCK_VSIZE, MINUTES_PER_BLOCK, bytesAtOrAbove, feeBands, feeLevels, marketMood, queuePosition, waitRange } from "./feeMarket";
 export type { FeeBand, FeeHistogram, FeeLevel, MarketLevel, MarketMood, MempoolSummary, QueuePosition } from "./feeMarket";
 export { CONFIRMATIONS_SHOWN, checkTxid, observeTransaction, watchTransaction } from "./watch";
-export type { FeeMarketSource, TxInfo, Watch, WatchOptions, WatchState } from "./watch";
+export type { CpfpInfo, FeeMarketSource, TxInfo, Watch, WatchOptions, WatchState } from "./watch";
 export { createMempoolSpaceFeeMarket } from "./mempoolSpaceFeeMarket";
 export { createMempoolCache } from "./mempoolCache";
 export type { MempoolCache } from "./mempoolCache";
