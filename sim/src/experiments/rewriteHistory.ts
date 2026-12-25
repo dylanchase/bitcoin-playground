@@ -106,7 +106,7 @@ export const rewriteHistory: Experiment = {
           ...balances(ctx, ["bob", "alice"]),
         ];
       },
-      explain: "Bob handed over the goods for a payment that no longer exists. This is a double spend, and it is the reason confirmations matter: it needs the most work behind the attacker, and each block waited makes it exponentially more expensive. Large payments wait for 6 blocks or more; small ones sometimes accept less.",
+      explain: "Bob handed over the goods for a payment that no longer exists. This is a double spend, and it is the reason confirmations matter: it needs the most work behind the attacker, and each block waited makes it exponentially more expensive. Large payments wait for 6 blocks or more; small ones sometimes accept less. A payment with no confirmations at all is weaker still: Alice can replace it without mining anything (see 'Not replaceable?').",
       expect: (ctx) => {
         must(ctx.chain.getTransaction(txid(ctx.memory.payment.tx)) === undefined, "the payment is gone");
         must(walletBalance(ctx.chain, ctx.w.bob!).spendable === 0n, "bob has nothing");

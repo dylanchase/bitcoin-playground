@@ -11,7 +11,7 @@ import {
   txid,
   type Transaction,
 } from "@playground/engine";
-import { MIN_RELAY_FEE_RATE, SandboxChain } from "./chain";
+import { MIN_RELAY_FEE_RATE, SandboxChain, signalsReplaceable } from "./chain";
 import { buildPayment, bumpFee, createTimelockWallet, createWallet, spendableCoins, WalletError, walletBalance } from "./wallet";
 
 const COIN = 100_000_000n;
@@ -201,14 +201,15 @@ describe("sending a payment", () => {
 });
 
 describe("what the node refuses", () => {
-  it("a double spend of a payment that did not ask to be replaceable, with the reason", () => {
+  it("under the opt-in rule (BIP125): a double spend of a payment that did not ask to be replaceable, with the reason", () => {
     const chain = fundedChain();
+    chain.fullRbf = false;
     const first = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2, replaceable: false });
     expect(chain.submitTransaction(first.tx).ok).toBe(true);
     const again = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 20, coins: first.inputs });
     const verdict = chain.submitTransaction(again.tx);
     expect(verdict).toMatchObject({ ok: false, code: "double-spend" });
-    if (!verdict.ok) expect(verdict.reason).toMatch(/did not ask to be replaceable/);
+    if (!verdict.ok) expect(verdict.reason).toMatch(/did not ask to be replaceable.*opt-in rule/);
     expect(chain.mempool.size).toBe(1);
   });
 
@@ -440,6 +441,87 @@ describe("replace-by-fee (BIP125)", () => {
     expect(chain.mempool.size).toBe(1);
     chain.mine(createWallet("dave").script);
     expect(chain.mempool.size).toBe(0);
+  });
+});
+
+describe("which replacement rule: full RBF (the default) or opt-in (BIP125)", () => {
+  /** Alice pays Bob with a payment that does not signal, then tries to send the same coins to herself instead. */
+  const unsignalled = (fullRbf?: boolean) => {
+    let clock = 1_800_000_000;
+    const chain = new SandboxChain({ now: () => clock++, ...(fullRbf === undefined ? {} : { fullRbf }) });
+    chain.mine(alice.script, 101);
+    const first = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2, replaceable: false });
+    expect(chain.submitTransaction(first.tx).ok).toBe(true);
+    const redirect = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 20, coins: first.inputs });
+    return { chain, first, redirect };
+  };
+
+  it("the wallet marks payments as it is asked to", () => {
+    const { first, redirect } = unsignalled();
+    expect(signalsReplaceable(first.tx)).toBe(false);
+    expect(first.tx.inputs.every((i) => i.sequence === 0xffffffff)).toBe(true);
+    expect(signalsReplaceable(redirect.tx)).toBe(true);
+  });
+
+  it("defaults to full RBF", () => {
+    expect(new SandboxChain().fullRbf).toBe(true);
+  });
+
+  it("full RBF: replaces a payment that did not signal", () => {
+    const { chain, first, redirect } = unsignalled();
+    expect(chain.submitTransaction(redirect.tx)).toMatchObject({ ok: true, replaced: [txid(first.tx)] });
+    chain.mine(createWallet("dave").script);
+    expect(walletBalance(chain, bob).spendable).toBe(0n);
+  });
+
+  it("the same replacement is refused under opt-in and accepted once the node switches to full RBF", () => {
+    const { chain, first, redirect } = unsignalled(false);
+    expect(chain.submitTransaction(redirect.tx)).toMatchObject({ ok: false, code: "double-spend" });
+    expect([...chain.mempool.keys()]).toEqual([txid(first.tx)]);
+    chain.fullRbf = true;
+    expect(chain.submitTransaction(redirect.tx)).toMatchObject({ ok: true, replaced: [txid(first.tx)] });
+  });
+
+  it("full RBF still applies the fee rules to a payment that did not signal", () => {
+    const { chain, first } = unsignalled();
+    const cheap = buildPayment(chain, alice, { to: alice.address, amount: COIN, feeRate: 2.2, coins: first.inputs, replaceable: false });
+    expect(chain.submitTransaction(cheap.tx)).toMatchObject({ ok: false, code: "replacement-fee-too-low" });
+    expect([...chain.mempool.keys()]).toEqual([txid(first.tx)]);
+  });
+
+  it("opt-in still lets a signalling payment be replaced", () => {
+    let clock = 1_800_000_000;
+    const chain = new SandboxChain({ now: () => clock++, fullRbf: false });
+    chain.mine(alice.script, 101);
+    const first = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    chain.submitTransaction(first.tx);
+    expect(chain.submitTransaction(bumpFee(chain, alice, first, 20).tx)).toMatchObject({ ok: true, replaced: [txid(first.tx)] });
+  });
+
+  it("neither rule touches payments that do not conflict (negative)", () => {
+    for (const fullRbf of [true, false]) {
+      const { chain, first } = unsignalled(fullRbf);
+      const other = buildPayment(chain, alice, { to: createWallet("carol").address, amount: COIN, feeRate: 20, replaceable: false });
+      expect(other.inputs.some((c) => first.inputs.some((d) => d.txid === c.txid && d.vout === c.vout))).toBe(false);
+      expect(chain.submitTransaction(other.tx)).toMatchObject({ ok: true, replaced: [] });
+      expect(chain.mempool.size).toBe(2);
+    }
+  });
+
+  it("a rival copy made with fork() keeps the rule unless told otherwise", () => {
+    const chain = fundedChain();
+    chain.fullRbf = false;
+    expect(chain.fork().fullRbf).toBe(false);
+    expect(chain.fork(chain.height, { fullRbf: true }).fullRbf).toBe(true);
+  });
+
+  it("switching the rule tells the page to redraw, and only when it changes", () => {
+    const chain = new SandboxChain();
+    const v = chain.version;
+    chain.fullRbf = true;
+    expect(chain.version).toBe(v);
+    chain.fullRbf = false;
+    expect(chain.version).toBeGreaterThan(v);
   });
 });
 

@@ -193,7 +193,10 @@ export interface PaymentRequest {
    * Give fewer than `required` to see what an under-signed transaction looks like to a node.
    */
   signers?: string[];
-  /** Whether the payment announces that it may be replaced by a higher-fee version (BIP125). Default true. */
+  /**
+   * Whether the payment announces that it may be replaced by a higher-fee version (BIP125). Default true, as most wallets
+   * do. A node following full RBF (the sandbox default, see `ChainOptions.fullRbf`) replaces it either way.
+   */
   replaceable?: boolean;
 }
 

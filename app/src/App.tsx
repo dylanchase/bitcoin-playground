@@ -39,7 +39,10 @@ export function App() {
     setSpendRequest((old) => ({ txid, input, n: (old?.n ?? 0) + 1 }));
     setTool("spend");
   };
-  const openExperiments = () => {
+  const [experimentRequest, setExperimentRequest] = useState<{ id: string; n: number } | null>(null);
+  /** Opens the experiments list, or one experiment by id. */
+  const openExperiments = (id?: string) => {
+    if (id) setExperimentRequest((old) => ({ id, n: (old?.n ?? 0) + 1 }));
     setSection("sandbox");
     setSandboxTool("experiments");
   };
@@ -97,7 +100,7 @@ export function App() {
                 onRequestHandled={() => setWatchRequest(null)}
                 onDecode={openTx}
                 onOpenBlock={openBlock}
-                onOpenExperiments={openExperiments}
+                onOpenExperiments={() => openExperiments()}
               />
             )}
             {tool === "interesting" && <Interesting onDecode={openTx} onStepThrough={stepThrough} onOpenBlock={openBlock} onOpenExperiments={openExperiments} />}
@@ -125,6 +128,8 @@ export function App() {
             </nav>
             {sandboxTool === "experiments" && (
               <ExperimentsPage
+                request={experimentRequest}
+                onRequestHandled={() => setExperimentRequest(null)}
                 onOpenChain={(chain) => {
                   setSandbox(chain);
                   setSandboxTool("chain");

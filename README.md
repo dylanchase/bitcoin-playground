@@ -26,7 +26,8 @@ is a course: you click, change something, and watch what the network does.
 
 **Sandbox** (a private chain in your page; free coins, instant mining, nothing saved)
 - **Experiments.** Guided tries where you predict first, then see what happens: your first
-  transaction, a stuck transaction and replace-by-fee, breaking a signature, money on a timer,
+  transaction, a stuck transaction and replace-by-fee, a "not replaceable" payment replaced anyway
+  (full RBF), breaking a signature, money on a timer,
   rewriting history with a reorg, a 2-of-3 vault, and Taproot's two ways in.
 - **Wallets and mining.** Single-key wallets (legacy, SegWit, Taproot), 2-of-3 multisig (SegWit and
   Taproot), and timelocks. Send payments, set fees, pick who signs, watch the mempool, try a

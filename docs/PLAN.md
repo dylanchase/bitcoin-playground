@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document. Last updated after the sandbox (M4), experiments (M5), reorgs and the block difficulty check. Only M8 is left.
+A living document. Last updated after M8.3 (teaching full RBF). M8.4 and M8.5 are left.
 
 ## Goals
 
@@ -16,7 +16,7 @@ funds or mainnet keys, a wallet people should trust with money.
 
 ## Where we are
 
-Done and tested against real mainnet transactions (694 engine tests, 135 sim tests, 15 data tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
+Done and tested against real mainnet transactions (728 engine tests, 148 sim tests, 95 data tests, 5 app tests, plus 2,004 of Bitcoin Core's own test vectors, see `docs/CORE_VECTORS.md`):
 
 - Transactions: parse/serialize (legacy + SegWit), txid, wtxid, size/weight/vsize
 - Script: opcode table, parser, asm assembler/disassembler, interpreter with a
@@ -47,11 +47,11 @@ Done and tested against real mainnet transactions (694 engine tests, 135 sim tes
   standard size) are separate from consensus rules. Wallets pick coins, add change, settle the fee and
   sign P2PKH, P2WPKH, Taproot key path (BIP86), P2WSH multisig (BIP67-sorted keys) and Taproot script-path multisig (`OP_CHECKSIGADD`, unspendable internal key). Refusals come with readable reasons: double spend, immature coinbase, missing
   inputs, bad signature, outputs over inputs, dust, low fee, non-final. Served through `ChainSource`, so the
-  block pages and transaction decoder show it unchanged. Replace-by-fee (BIP125, opt-in signalling, the fee rules) and relative time locks (BIP68) are enforced. Reorganizations work: the chain keeps side branches, undoes blocks from stored undo data, switches to a longer valid branch, returns payments to the mempool, and reverts if the new branch turns out invalid. `fork()` makes a rival copy to build a competing branch on.
+  block pages and transaction decoder show it unchanged. Replace-by-fee and relative time locks (BIP68) are enforced: by default any pending transaction can be replaced (full RBF, as Bitcoin Core does since version 28), or only one that signalled (BIP125's opt-in rule), with BIP125's fee rules either way (ADR 0011). Reorganizations work: the chain keeps side branches, undoes blocks from stored undo data, switches to a longer valid branch, returns payments to the mempool, and reverts if the new branch turns out invalid. `fork()` makes a rival copy to build a competing branch on.
 - Experiments (M5, `sim/src/experiments/`): declarative steps (intro, prediction, action on a real chain,
   observations, explanation) run by one runner for both the Sandbox tab and the tests, so an experiment that
-  stops being true fails CI. Seven built: Your first transaction, The stuck transaction (small blocks,
-  replace-by-fee), Break a signature, Money on a timer (CSV), Rewrite history (a reorg double spend), The 2-of-3 vault, Taproot: two ways in.
+  stops being true fails CI. Eight built: Your first transaction, The stuck transaction (small blocks,
+  replace-by-fee), Not replaceable? (the same payment refused under opt-in RBF, replaced under full RBF), Break a signature, Money on a timer (CSV), Rewrite history (a reorg double spend), The 2-of-3 vault, Taproot: two ways in.
 - Script lab (M6, in `sim/` and the Sandbox tab): write any two scripts as text, run them
   with real signatures from named test keys, step through. Nine presets, each with
   "try this" tweaks whose outcomes the tests pin down.
@@ -60,7 +60,9 @@ Done and tested against real mainnet transactions (694 engine tests, 135 sim tes
   each 2016-block boundary), checked against 8 real retarget periods and 4 real header pairs.
 - Data: `ChainSource` interface, a read-only mempool.space client, and previous-output lookup
 
-Not built: the live fee-market work (M8, issues #1 to #5). A real `bitcoind` connection is deliberately left out (ADR 0001).
+Explore also has the live fee market (M8.1: fee levels, watch a transaction) and Interesting transactions (M8.2).
+
+Not built: the rest of M8 (#4, a real stuck transaction recreated in the sandbox; #5, child-pays-for-parent). A real `bitcoind` connection is deliberately left out (ADR 0001).
 Known gaps are listed in `docs/CORE_VECTORS.md` (for example lax DER for pre-2015 signatures).
 
 ## Milestones
@@ -207,6 +209,13 @@ BIP340 Schnorr signatures, BIP341 key-path spends, tapscript (BIP342),
 the fee levels come from the mempool histogram alone (not the projected-blocks or recommended-fee endpoints, which read
 1 sat/vB while the network relayed payments at 0.14), so the table and the queue position use one consistent calculation.
 
+**M8.2 built** (Interesting transactions: notable transactions from the last 3, 6 or 12 blocks, including recent
+replacements; detectors in `engine/src/interesting.ts`, lookups in `data/src/interesting.ts`, page `app/src/Interesting.tsx`).
+
+**M8.3 built** (teach full RBF): the sandbox follows full RBF by default with the opt-in rule a switch away (ADR 0011),
+a new experiment "Not replaceable?" shows the same payment refused and then replaced (ADR 0012), and the "Try to cheat"
+panel can send a payment that does not signal.
+
 Scoped into five tickets (specs in `docs/specs/`): fee levels and watch-a-transaction (#1), interesting
 transactions including recent replacements (#2), teaching full RBF (#3), recreate a real stuck transaction in the
 sandbox (#4), and child-pays-for-parent (#5). The projected-blocks picture is deliberately not built, to avoid copying
@@ -231,7 +240,7 @@ sandbox starts to feel too far away, M7 is the easiest one to defer.
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-None open right now. Decisions made so far: ADR 0001 to 0010.
+None open right now. Decisions made so far: ADR 0001 to 0012.
 
 ## Testing strategy
 

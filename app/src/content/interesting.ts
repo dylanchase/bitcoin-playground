@@ -305,5 +305,7 @@ export function replacementNotes(s: ReplacementSummary): string[] {
 export const EFFECTIVE_RATE_NOTE =
   "mempool.space reports a different \"effective\" rate for this one (shown in the table). That usually means it depends on another payment still waiting, and the two are judged together. The fee rate above is this version's own: its fee divided by its size.";
 
+export const FULL_RBF_TRY = "Try it in the sandbox: \"Not replaceable?\"";
+
 export const FULL_RBF_NOTE =
   "Full RBF: an earlier version never said it could be replaced, and was replaced anyway. Since Bitcoin Core 28 (2024), nodes accept such replacements by default, so a waiting payment can always be swapped while it waits.";
