@@ -270,6 +270,10 @@ td.num { font-family: ui-monospace, monospace; white-space: nowrap; }
 .block-row:hover { border-color: #f7931a; }
 .block-height { font-weight: 700; font-size: 1.1rem; }
 .block-meta { opacity: 0.8; font-size: 0.9rem; }
+.tag { display: inline-block; margin-left: 0.5rem; padding: 0 0.4rem; border: 1px solid #888; border-radius: 4px; font-size: 0.75rem; font-weight: 400; vertical-align: middle; opacity: 0.85; }
+.tag-stale { margin-left: 0; border-color: #e5534b; color: #e5534b; }
+.stale-row { border-style: dashed; }
+.stale-banner { border-color: #e5534b; }
 .ok-text { color: #3fb96d; }
 .bad-text { color: #e5534b; }
 .checks { list-style: none; padding: 0; display: grid; gap: 0.5rem; }

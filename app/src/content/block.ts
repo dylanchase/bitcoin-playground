@@ -84,3 +84,29 @@ export function describeVersion(version: number): string {
   }
   return `an old-style version number (${version})`;
 }
+
+/** Text for stale blocks: blocks that lost a race for their height. Only a chain source that keeps them (the sandbox) shows these. */
+export const STALE_TEXT = {
+  listTitle: "Stale blocks",
+  listIntro:
+    "Blocks this node has seen that are not on its chain. Each one lost a race: another block at the same height ended up on the branch with the most work. The node keeps them, in case their branch ever gets more work than the chain.",
+  tag: "stale",
+  competedFor: (height: number) => `competed for #${height.toLocaleString("en-US")}`,
+  /** The line under a stale block in the list: its size, and which block the chain kept at its height. */
+  rowMeta: (txCount: number, size: string, winner: string | null) =>
+    `${txCount.toLocaleString("en-US")} transaction${txCount === 1 ? "" : "s"} · ${size} · ${
+      winner ? `the chain kept ${winner.slice(0, 8)}…${winner.slice(-8)}` : "the chain is not that tall now"
+    }`,
+  hadRival: "had a rival",
+  hadRivalHelp: "Another block competed for this height and lost. It is listed under Stale blocks.",
+  bannerTitle: "A stale block: not on the chain this node follows",
+  banner: (height: number) =>
+    `It competed for height ${height.toLocaleString("en-US")}, and another block at that height ended up on the branch with the most work.`,
+  openWinner: "Open the block that won",
+  confirmations:
+    "It has 0 confirmations: it is not part of the chain the node follows. Its transactions count only if the winning chain has them too.",
+  checkedFull: "This node checked it in full while it was on the chain, including every transaction against the coins it spent.",
+  checkedHeader:
+    "This node only checked what needs no coins: its proof of work, merkle root, structure and size. It never checked the transactions against the coins they spend, because it never switched to this branch.",
+  detailHeight: "(stale: it lost the race for this height)",
+};

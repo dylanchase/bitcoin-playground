@@ -17,6 +17,20 @@ export interface BlockStats {
   weight: number;
 }
 
+/** A block the source knows of that is not on the chain it follows: it lost a race for its height. */
+export interface StaleBlock {
+  hash: string;
+  /** The height it competed for. */
+  height: number;
+  /** The block at that height on the chain the source follows: the one that won. null if that chain is not that tall. */
+  winner: string | null;
+  /**
+   * `full`: it was on the chain once, so every transaction in it was checked against the coins. `header`: the source never
+   * switched to its branch, so only the checks that need no coins were made (proof of work, merkle root, structure, size).
+   */
+  checked: "full" | "header";
+}
+
 export interface ChainSource {
   getTipHeight(): Promise<number>;
   getBlockHash(height: number): Promise<string>;
@@ -29,4 +43,9 @@ export interface ChainSource {
   /** Full serialized transaction. */
   getTxHex(txid: string): Promise<string>;
   getMempoolTxids(): Promise<string[]>;
+  /**
+   * Blocks that are not on the chain this source follows, highest first. Optional: the sandbox has it, mempool.space has no
+   * such list. A real node could answer it (Bitcoin Core's getchaintips lists the tips of side branches).
+   */
+  getStaleBlocks?(): Promise<StaleBlock[]>;
 }

@@ -7,7 +7,7 @@ import {
   txid as transactionId,
   type PrevOutput,
 } from "@playground/engine";
-import { TX_NOT_FOUND } from "./content/transaction";
+import { TX_NOT_FOUND, TX_ONLY_IN_STALE_BLOCK } from "./content/transaction";
 import { DECODE_SAMPLES } from "./samples";
 import type { ChainSource } from "@playground/data";
 import { source as publicSource } from "./source";
@@ -26,6 +26,7 @@ export function TransactionDecoder({
   source = publicSource,
   onWatch,
   onOpenScenario,
+  onlyInStaleBlocks,
 }: {
   mode: ViewMode;
   setMode: (m: ViewMode) => void;
@@ -39,6 +40,8 @@ export function TransactionDecoder({
   onWatch?: (txid: string) => void;
   /** Recreate this payment's place in line in the sandbox. Only offered for the public network. */
   onOpenScenario?: (p: PreparedScenario) => void;
+  /** Whether the chain knows this transaction only from a stale block. Only the sandbox can tell. */
+  onlyInStaleBlocks?: (txid: string) => boolean;
 }) {
   const [text, setText] = useState("");
   const [decoded, setDecoded] = useState<DecodedTransaction | null>(null);
@@ -143,6 +146,7 @@ export function TransactionDecoder({
 
       {decoded && (
         <>
+          {onlyInStaleBlocks?.(transactionId(decoded.tx)) && <p className="card stale-banner">{TX_ONLY_IN_STALE_BLOCK}</p>}
           {onWatch && (
             <p className="small">
               Is it still unconfirmed? <button onClick={() => onWatch(transactionId(decoded.tx))}>Watch it</button> to see where it sits in line and when it is mined.

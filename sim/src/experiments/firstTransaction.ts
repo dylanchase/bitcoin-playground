@@ -17,7 +17,7 @@ export const firstTransaction: Experiment = {
         question: "Alice has just been paid 50 bitcoin for mining. Can she send some of it right away?",
         options: ["Yes, it is her money", "No, there is a waiting period"],
         answer: 1,
-        why: "Mining rewards cannot be spent until 100 more blocks are built on top. Blocks can be thrown away if a longer chain turns up, and the reward would vanish with them, so nobody is allowed to build on one that is still at risk.",
+        why: "Mining rewards cannot be spent until 100 more blocks are built on top. Blocks can be thrown away if a chain with more work turns up, and the reward would vanish with them, so nobody is allowed to build on one that is still at risk.",
       },
       button: "Mine a block to Alice, then try to pay Bob",
       run: (ctx) => {

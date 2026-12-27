@@ -24,5 +24,10 @@ export function createSandboxSource(chain: SandboxChain): ChainSource {
     getBlockHex: async (hash) => bytesToHex(need(chain.rawBlock(hash), `block ${hash}`)),
     getTxHex: async (txid) => bytesToHex(need(chain.rawTransaction(txid), `transaction ${txid}`)),
     getMempoolTxids: async () => [...chain.mempool.keys()],
+    getStaleBlocks: async () =>
+      chain
+        .staleBlocks()
+        .reverse()
+        .map((b) => ({ hash: b.hash, height: b.height, winner: chain.getBlock(b.height)?.hash ?? null, checked: b.checked })),
   };
 }

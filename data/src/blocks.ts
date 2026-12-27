@@ -9,7 +9,7 @@ import {
   type BlockAnalysis,
   type BlockHeader,
 } from "@playground/engine";
-import type { BlockStats, ChainSource } from "./types";
+import type { BlockStats, ChainSource, StaleBlock } from "./types";
 
 /** Fetches and parses just a block's 80-byte header. The hash is checked against what the source claims. */
 export async function fetchBlockHeader(source: ChainSource, blockHash: string): Promise<BlockHeader> {
@@ -35,6 +35,24 @@ export async function fetchRecentBlocks(source: ChainSource, count = 10, fromHei
       const hash = await source.getBlockHash(height);
       const [header, stats] = await Promise.all([fetchBlockHeader(source, hash), source.getBlockStats(hash)]);
       return { height, hash, header, stats };
+    }),
+  );
+}
+
+/** A stale block with its header and counts, for listing. */
+export type StaleSummary = BlockSummary & StaleBlock;
+
+/**
+ * Blocks the source knows of that lost a race for their height, highest first, each with its header and counts. null when
+ * the source keeps no such list (mempool.space does not), so the caller shows nothing rather than "none".
+ */
+export async function fetchStaleBlocks(source: ChainSource): Promise<StaleSummary[] | null> {
+  if (!source.getStaleBlocks) return null;
+  const stale = await source.getStaleBlocks();
+  return Promise.all(
+    stale.map(async (s) => {
+      const [header, stats] = await Promise.all([fetchBlockHeader(source, s.hash), source.getBlockStats(s.hash)]);
+      return { ...s, header, stats };
     }),
   );
 }

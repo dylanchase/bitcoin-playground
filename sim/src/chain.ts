@@ -16,6 +16,7 @@ import {
   bitsToTarget,
   blockHash,
   blockSubsidy,
+  blockWork,
   bytesToHex,
   concatBytes,
   encodeScriptNum,
@@ -78,9 +79,17 @@ export interface SandboxBlock {
   coinbaseValue: bigint;
   /** What it took from the coin set and what it added, so a reorganization can take it back out. Only for blocks on the main chain. */
   undo?: { spent: Utxo[]; created: string[] };
+  /** The work of this block and every block before it: what the node compares to choose a branch. See `blockWork`. */
+  chainWork: bigint;
+  /**
+   * How much of it this node has checked. `full`: it has been on the chain, so every transaction was checked against the
+   * coins. `header`: a side block the node never switched to, so only the checks that need no coins were made (proof of
+   * work, merkle root, structure, size).
+   */
+  checked: "full" | "header";
 }
 
-/** What happened when the chain switched to a different, longer branch. */
+/** What happened when the chain switched to a different branch, one with more work. */
 export interface ReorgEvent {
   /** The last block both branches share. */
   forkHeight: number;
@@ -122,7 +131,7 @@ export type BlockVerdict =
   | {
       ok: true;
       block: SandboxBlock;
-      /** `extended`: added to the tip. `side`: valid, but on a branch no longer than the best chain, so kept aside. `reorg`: the branch became the best chain. */
+      /** `extended`: added to the tip. `side`: valid, but on a branch with no more work than the best chain, so kept aside. `reorg`: the branch became the best chain. */
       status: "extended" | "side" | "reorg";
       reorg?: ReorgEvent;
     }
@@ -155,6 +164,13 @@ export interface ChainOptions {
    * still override it per call.
    */
   blockMaxWeight?: number;
+  /**
+   * Which difficulties the node accepts (consensus, for this sandbox). `fixed`, the default: every block must carry the
+   * chain's own `bits`, as on real regtest, which never changes difficulty. `free`: a block may carry any bits whose target
+   * is at or below regtest's easiest, and `mine()` can mine at harder ones. No real network has this rule (mainnet only
+   * changes difficulty every 2016 blocks, by a formula). It exists so tests can build branches of unequal work.
+   */
+  difficultyRule?: "fixed" | "free";
 }
 
 // ----------------------------------------------------------------------------- constants
@@ -209,7 +225,10 @@ export class SandboxChain {
   private readonly listeners = new Set<() => void>();
   private readonly now: () => number;
   readonly coinbaseMaturity: number;
+  /** The difficulty this chain mines at, and on a `fixed` chain the only one it accepts. */
   readonly bits = REGTEST_BITS;
+  /** See `ChainOptions.difficultyRule`. */
+  readonly difficultyRule: "fixed" | "free";
   /** Every time the chain switched branches. */
   readonly reorgs: ReorgEvent[] = [];
   private _fullRbf: boolean;
@@ -226,6 +245,7 @@ export class SandboxChain {
     this.blockMaxWeight = Math.min(options.blockMaxWeight ?? MAX_BLOCK_WEIGHT, MAX_BLOCK_WEIGHT);
     if (!(this.blockMaxWeight > COINBASE_RESERVED_WEIGHT)) throw new Error(`blockMaxWeight must be more than the ${COINBASE_RESERVED_WEIGHT} kept for the coinbase`);
     this.coinbaseMaturity = options.coinbaseMaturity ?? COINBASE_MATURITY;
+    this.difficultyRule = options.difficultyRule ?? "fixed";
     // The first block pays its 50 coins to an unspendable output, as the real genesis block does.
     const message = new TextEncoder().encode("Bitcoin Playground sandbox");
     const burn = concatBytes(Uint8Array.of(0x6a, message.length), message);
@@ -547,12 +567,17 @@ export class SandboxChain {
   /**
    * Builds a block from the best mempool transactions and mines it, `count` times. The miner's reward
    * (subsidy plus fees) is paid to `payTo`, a locking script. `maxWeight` makes smaller blocks than the real limit, which is how
-   * to show a transaction waiting its turn. Returns the blocks added.
+   * to show a transaction waiting its turn. `bits` mines at another difficulty, which only a `free` chain allows (see
+   * `ChainOptions.difficultyRule`); keep it near regtest's, since each block takes about `blockWork(bits)` hashes. Returns
+   * the blocks added.
    */
-  mine(payTo: Uint8Array, count = 1, options: { maxWeight?: number } = {}): SandboxBlock[] {
+  mine(payTo: Uint8Array, count = 1, options: { maxWeight?: number; bits?: number } = {}): SandboxBlock[] {
+    const bits = options.bits ?? this.bits;
+    const refused = this.difficultyProblem(bits);
+    if (refused) throw new Error(`cannot mine at bits ${bits.toString(16)}: ${refused}`);
     const added: SandboxBlock[] = [];
     for (let n = 0; n < count; n++) {
-      const verdict = this.connectBlock(this.assemble(payTo, this.selectTransactions(options.maxWeight ?? this.blockMaxWeight)));
+      const verdict = this.connectBlock(this.assemble(payTo, this.selectTransactions(options.maxWeight ?? this.blockMaxWeight), bits));
       if (!verdict.ok) throw new Error(`our own block was rejected: ${verdict.reason}`);
       added.push(verdict.block);
     }
@@ -570,8 +595,17 @@ export class SandboxChain {
     return ids.map((id) => this.mempool.get(id)!.tx);
   }
 
+  /** Why a block with these bits would be refused, or null if it would not. */
+  private difficultyProblem(bits: number): string | null {
+    if (this.difficultyRule === "fixed") return bits === this.bits ? null : "The block's difficulty is not the one this chain requires.";
+    const target = bitsToTarget(bits);
+    if (target === null || target === 0n) return "The block's difficulty bits do not encode a valid target.";
+    if (target > bitsToTarget(REGTEST_BITS)!) return "The block's target is easier than this chain allows.";
+    return null;
+  }
+
   /** Builds and mines (but does not connect) a block on top of the tip. */
-  private assemble(payTo: Uint8Array, transactions: Transaction[]): Block {
+  private assemble(payTo: Uint8Array, transactions: Transaction[], bits: number = this.bits): Block {
     const height = this.nextHeight;
     const fees = transactions.reduce((n, tx) => n + this.feeOf(tx), 0n);
     const value = blockSubsidy(height) + fees;
@@ -608,10 +642,10 @@ export class SandboxChain {
         prevBlockHash: prev,
         merkleRoot: merkleRoot(all.map(txidOf)).root,
         time,
-        bits: this.bits,
+        bits,
         nonce: 0,
       };
-      const target = bitsToTarget(this.bits)!;
+      const target = bitsToTarget(bits)!;
       // Mining: change the nonce until the hash is below the target. At regtest difficulty, about two tries.
       for (let nonce = 0; nonce <= 0xffffffff; nonce++) {
         header.nonce = nonce;
@@ -637,7 +671,9 @@ export class SandboxChain {
    *
    *  - If it builds on our tip it is added to the chain.
    *  - If it builds on an older block it starts (or extends) a side branch, which is kept but not used.
-   *  - If a side branch becomes longer than the chain, the node switches to it: a reorganization. The blocks it
+   *  - If a side branch gets more work than the chain (more blocks, when every block has the same difficulty), the node
+   *    switches to it: a reorganization. A branch with only as much work does not count: the node keeps what it saw
+   *    first, as Bitcoin Core does. The blocks it
    *    replaces are taken off, their payments go back to the mempool where they are still valid, and the new
    *    blocks are validated one by one. If any is invalid the node goes back to the chain it had.
    */
@@ -670,19 +706,29 @@ export class SandboxChain {
 
     // A branch off an older block. Check what can be checked without replaying it, and keep it.
     const height = parent.height + 1;
-    if (block.header.bits !== this.bits) return reject("The block's difficulty is not the one this chain requires.");
+    const badBits = this.difficultyProblem(block.header.bits);
+    if (badBits) return reject(badBits);
     const analysis = analyzeBlock(block, height, { powLimitBits: REGTEST_BITS });
     const failed = analysis.checks.find((c) => !c.ok);
     if (failed) return reject(`${failed.name}: ${failed.detail}`);
     if (analysis.weight > MAX_BLOCK_WEIGHT) return reject("The block is over the weight limit.");
-    const side: SandboxBlock = { height, hash, block, fees: 0n, coinbaseValue: block.transactions[0]!.outputs.reduce((n, o) => n + o.value, 0n) };
+    const side: SandboxBlock = {
+      height,
+      hash,
+      block,
+      fees: 0n,
+      coinbaseValue: block.transactions[0]!.outputs.reduce((n, o) => n + o.value, 0n),
+      chainWork: parent.chainWork + blockWork(block.header.bits),
+      checked: "header",
+    };
     this.byHash.set(hash, side);
-    if (height > this.height) return this.reorganizeTo(hash);
+    // Strictly more: on equal work the node stays on the branch it already has.
+    if (side.chainWork > this.tip.chainWork) return this.reorganizeTo(hash);
     this.changed();
     return { ok: true, block: side, status: "side" };
   }
 
-  /** Blocks this node has seen that are not on its chain: losers of a race, kept in case their branch grows. */
+  /** Blocks this node has seen that are not on its chain: losers of a race, kept in case their branch gets more work. Lowest first. */
   staleBlocks(): SandboxBlock[] {
     return [...this.byHash.values()].filter((b) => this.blocks[b.height]?.hash !== b.hash).sort((a, b) => a.height - b.height);
   }
@@ -704,6 +750,7 @@ export class SandboxChain {
       fullRbf: this._fullRbf,
       minRelayFeeRate: this.minRelayFeeRate,
       blockMaxWeight: this.blockMaxWeight,
+      difficultyRule: this.difficultyRule,
       ...options,
       genesis: this.blocks[0]!.block,
     });
@@ -731,7 +778,9 @@ export class SandboxChain {
     for (const candidate of branch) {
       const result = this.connectBlock(candidate.block, { mempool: false });
       if (!result.ok) {
-        // The longer branch is not valid after all. Go back to the chain we had, and forget the bad block and all that builds on it.
+        // The branch is not valid after all. Go back to the chain we had, and forget the bad block and all that builds on it.
+        // Bitcoin Core would then try the next-best branch. Here none can beat the chain we had: every block is judged as it
+        // arrives, so a branch with more work would already have been switched to (or found invalid and forgotten).
         while (this.height > forkHeight) this.disconnectTip();
         for (const o of old) {
           const back = this.connectBlock(o.block, { mempool: false });
@@ -739,7 +788,7 @@ export class SandboxChain {
         }
         this.forget(candidate.hash);
         this.changed();
-        return { ok: false, reason: `The longer branch was rejected: its block ${candidate.height} is invalid. ${result.reason}` };
+        return { ok: false, reason: `The branch with more work was rejected: its block ${candidate.height} is invalid. ${result.reason}` };
       }
       connected.push(result.block);
     }
@@ -798,7 +847,8 @@ export class SandboxChain {
     if (header.prevBlockHash !== expectedPrev) {
       return reject(`The block builds on ${short(header.prevBlockHash)}, not on the current tip ${short(expectedPrev)}.`);
     }
-    if (header.bits !== this.bits) return reject("The block's difficulty is not the one this chain requires.");
+    const badBits = this.difficultyProblem(header.bits);
+    if (badBits) return reject(badBits);
     if (height > 0 && header.time <= this.medianTimePast()) {
       return reject("The block's time is not later than the median of the last 11 blocks.");
     }
@@ -837,7 +887,8 @@ export class SandboxChain {
     this.utxos.clear();
     for (const [k, v] of view) this.utxos.set(k, v.confirmed ? v : { ...v, confirmed: true });
 
-    const stored: SandboxBlock = { height, hash, block, fees, coinbaseValue, undo };
+    const chainWork = (height === 0 ? 0n : this.tip.chainWork) + blockWork(header.bits);
+    const stored: SandboxBlock = { height, hash, block, fees, coinbaseValue, undo, chainWork, checked: "full" };
     this.blocks.push(stored);
     this.byHash.set(hash, stored);
     for (const tx of transactions) {
@@ -873,9 +924,26 @@ export class SandboxChain {
     return b && serializeBlock(b.block);
   }
 
+  /**
+   * A transaction as raw bytes: from the chain or the mempool, or else from a stale block (a payment a reorganization
+   * dropped is still in the block that lost). Bitcoin Core can do the same when told which block to look in.
+   */
   rawTransaction(txid: string): Uint8Array | undefined {
-    const found = this.txs.get(txid);
-    return found && serializeTransaction(found.tx);
+    const found = this.txs.get(txid)?.tx ?? this.staleTransaction(txid);
+    return found && serializeTransaction(found);
+  }
+
+  /** Whether this transaction is known only from a stale block: not on the chain, and not waiting in the mempool. */
+  onlyInStaleBlocks(txid: string): boolean {
+    return !this.txs.has(txid) && this.staleTransaction(txid) !== undefined;
+  }
+
+  private staleTransaction(txid: string): Transaction | undefined {
+    for (const b of this.staleBlocks()) {
+      const tx = b.block.transactions.find((t) => txidOf(t) === txid);
+      if (tx) return tx;
+    }
+    return undefined;
   }
 }
 

@@ -44,6 +44,7 @@ import {
   SANDBOX_INTRO,
   SANDBOX_STEPS,
   waitsFor,
+  staleSetAside,
 } from "./content/sandbox";
 import { formatRate } from "./content/feeMarket";
 import { formatBtc, shortHex } from "./format";
@@ -84,6 +85,7 @@ export function SandboxPanel({
   onReset,
   onDecode,
   onOpenExperiment,
+  onOpenBlocks,
   scenario,
 }: {
   chain: SandboxChain;
@@ -91,6 +93,8 @@ export function SandboxPanel({
   onDecode: (txid: string) => void;
   /** Opens one of the guided experiments, by id. */
   onOpenExperiment?: (id: string) => void;
+  /** Opens the sandbox Blocks tab, where stale blocks are listed. */
+  onOpenBlocks?: () => void;
   /** A recreated real situation playing on this chain, if any. */
   scenario?: PreparedScenario | null;
 }) {
@@ -240,7 +244,14 @@ export function SandboxPanel({
         <span className="small">{chain.mempool.size} waiting in the mempool</span>
         {chain.reorgs.length > 0 && (
           <span className="small bad-text">
-            Reorganized {chain.reorgs.length} time{chain.reorgs.length === 1 ? "" : "s"}; {chain.staleBlocks().length} stale block{chain.staleBlocks().length === 1 ? "" : "s"} set aside
+            Reorganized {chain.reorgs.length} time{chain.reorgs.length === 1 ? "" : "s"};{" "}
+            {onOpenBlocks ? (
+              <button className="link" onClick={onOpenBlocks}>
+                {staleSetAside(chain.staleBlocks().length)}
+              </button>
+            ) : (
+              staleSetAside(chain.staleBlocks().length)
+            )}
           </span>
         )}
         {!chain.fullRbf && (
