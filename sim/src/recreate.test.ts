@@ -161,7 +161,11 @@ describe("planScenario: the arithmetic", () => {
   });
 });
 
-describe("buildScenario", () => {
+// Each build signs and checks 100 to 140 payments, 0.6 to 1 s of CPU, and some tests here build several. On a slow or
+// busy machine that goes past vitest's 5 s default (ADR 0024).
+const SCENARIO_TIMEOUT = 20_000;
+
+describe("buildScenario", { timeout: SCENARIO_TIMEOUT }, () => {
   it("is deterministic", () => {
     const a = buildScenario(inputAt("p2wpkh (7 inputs)", 0.14));
     const b = buildScenario(inputAt("p2wpkh (7 inputs)", 0.14));
@@ -252,7 +256,7 @@ describe("buildScenario", () => {
   });
 });
 
-describe("cheapestBump: the readout", () => {
+describe("cheapestBump: the readout", { timeout: SCENARIO_TIMEOUT }, () => {
   for (const [rate, blocks] of [[0.14, 1], [0.12, 1], [0.12, 6]] as const) {
     it(`from ${rate} sat/vB: a bump at the readout's rate gets in within ${blocks} block(s), and 0.01 less does not`, () => {
       const s = buildScenario(inputAt("p2wpkh (7 inputs)", rate));
