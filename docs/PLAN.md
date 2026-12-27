@@ -123,7 +123,7 @@ latest blocks, a block page, a merkle tree diagram.
 
 ### T1. Hardening against Bitcoin Core's vectors
 
-*Status: built (BIP143 and BIP341 examples excepted). Results and known gaps are in `docs/CORE_VECTORS.md`. It found and fixed five real engine gaps.*
+*Status: built. Results and known gaps are in `docs/CORE_VECTORS.md`. It found and fixed five real engine gaps.*
 
 *Moved up: running Core's own sighash and script vectors is one of the best ways to learn exactly what signatures commit to.*
 
