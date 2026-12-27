@@ -58,10 +58,17 @@ Core's vectors still found five real gaps, all in corners real transactions rare
    for a script built to hit every limit. `verifySpend` now takes `{ trace: false }` for
    validation that does not show anything.
 
+## BIP143's own examples
+
+The worked examples in the SegWit signature hash proposal,
+[BIP143](https://github.com/bitcoin/bips/blob/24e96e870fffaa257b465ce1f0370c14aac588e8/bip-0143.mediawiki),
+run in `engine/src/bip143.test.ts`: all 14 stated signature hashes match, and every input of
+all 8 signed transactions verifies. The last example states no output script or amount, so both
+are derived from its own data (noted in the fixture, `fixtures/bips/bip143-vectors.json`, taken
+on 2026-12-27).
+
 ## Not done
 
-- **BIP143's own examples.** The SegWit signing vectors inside `script_tests.json` pass, which
-  exercises the same algorithm, but the BIP's separate worked examples are not run yet.
 - **Core's `script_assets_test` data**, a large generated corpus of Taproot scripts. The BIP340
   and BIP341 published vectors do run (`taproot.test.ts`), as do real mainnet Taproot spends
   (`taprootSpends.test.ts`).
