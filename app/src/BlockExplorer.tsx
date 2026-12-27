@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { fetchRecentBlocks, type BlockSummary } from "@playground/data";
+import { fetchRecentBlocks, fetchStaleBlocks, type BlockSummary, type StaleSummary } from "@playground/data";
 import { blockHash, difficulty } from "@playground/engine";
 import { BlockPage, type BlockTarget } from "./BlockPage";
+import { STALE_TEXT } from "./content/block";
 import { formatBig, formatBytes, timeAgo } from "./format";
 import { HashDisplay } from "./HashDisplay";
 import type { ChainSource } from "@playground/data";
@@ -35,6 +36,8 @@ export function BlockExplorer({
   onRequestHandled?: () => void;
 }) {
   const [recent, setRecent] = useState<BlockSummary[] | null>(null);
+  /** Blocks that lost a race for their height. null when the source keeps no such list (the real chain's does not). */
+  const [stale, setStale] = useState<StaleSummary[] | null>(null);
   const [tip, setTip] = useState<number | null>(null);
   const [target, setTarget] = useState<BlockTarget | null>(null);
   const [text, setText] = useState("");
@@ -44,8 +47,9 @@ export function BlockExplorer({
   /** Reloads the list without blanking it, for when the chain changed underneath. */
   async function refreshQuietly() {
     try {
-      const list = await fetchRecentBlocks(source, 10);
+      const [list, staleList] = await Promise.all([fetchRecentBlocks(source, 10), fetchStaleBlocks(source)]);
       setRecent(list);
+      setStale(staleList);
       setTip(list[0]?.height ?? null);
     } catch {
       /* the next refresh will try again */
@@ -55,9 +59,11 @@ export function BlockExplorer({
   async function refresh() {
     setError("");
     setRecent(null);
+    setStale(null);
     try {
-      const list = await fetchRecentBlocks(source, 10);
+      const [list, staleList] = await Promise.all([fetchRecentBlocks(source, 10), fetchStaleBlocks(source)]);
       setRecent(list);
+      setStale(staleList);
       setTip(list[0]?.height ?? null);
     } catch (e) {
       setError(`Could not load the latest blocks: ${message(e)}`);
@@ -128,7 +134,7 @@ export function BlockExplorer({
       {target ? (
         <>
           <ViewToggle mode={mode} onChange={setMode} />
-          <BlockPage source={source} powLimitBits={powLimitBits} target={target} tip={tip} mode={mode} onOpen={(t) => void open(t)} onDecode={onDecode} />
+          <BlockPage source={source} powLimitBits={powLimitBits} target={target} tip={tip} stale={stale} mode={mode} onOpen={(t) => void open(t)} onDecode={onDecode} />
         </>
       ) : (
         <>
@@ -139,13 +145,37 @@ export function BlockExplorer({
           {recent === null && !error && <p>Loading the latest blocks…</p>}
           {recent?.map((b) => (
             <button key={b.hash} className="card block-row" onClick={() => setTarget({ hash: b.hash, height: b.height })}>
-              <span className="block-height">#{b.height.toLocaleString("en-US")}</span>
+              <span className="block-height">
+                #{b.height.toLocaleString("en-US")}
+                {stale?.some((s) => s.height === b.height) && (
+                  <span className="tag" title={STALE_TEXT.hadRivalHelp}>
+                    {STALE_TEXT.hadRival}
+                  </span>
+                )}
+              </span>
               <span className="block-meta">
                 {timeAgo(b.header.time)} · {b.stats.txCount.toLocaleString("en-US")} transaction{b.stats.txCount === 1 ? "" : "s"} · {formatBytes(b.stats.size)} · difficulty {formatBig(difficulty(b.header.bits))}
               </span>
               <HashDisplay hash={blockHash(b.header)} />
             </button>
           ))}
+          {stale && stale.length > 0 && (
+            <>
+              <h3>{STALE_TEXT.listTitle}</h3>
+              <p className="small">{STALE_TEXT.listIntro}</p>
+              {stale.map((s) => (
+                <button key={s.hash} className="card block-row stale-row" onClick={() => setTarget({ hash: s.hash, height: s.height })}>
+                  <span className="block-height">
+                    <span className="tag tag-stale">{STALE_TEXT.tag}</span> {STALE_TEXT.competedFor(s.height)}
+                  </span>
+                  <span className="block-meta">
+                    {timeAgo(s.header.time)} · {STALE_TEXT.rowMeta(s.stats.txCount, formatBytes(s.stats.size), s.winner)}
+                  </span>
+                  <HashDisplay hash={s.hash} />
+                </button>
+              ))}
+            </>
+          )}
         </>
       )}
     </section>

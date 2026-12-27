@@ -152,12 +152,12 @@ export function App() {
               />
             )}
             {sandboxTool === "chain" && (
-              <SandboxPanel key={chainN} chain={sandbox} scenario={scenario} onReset={() => switchChain(new SandboxChain(), null)} onDecode={decodeInSandbox} onOpenExperiment={openExperiments} />
+              <SandboxPanel key={chainN} chain={sandbox} scenario={scenario} onReset={() => switchChain(new SandboxChain(), null)} onDecode={decodeInSandbox} onOpenExperiment={openExperiments} onOpenBlocks={() => setSandboxTool("blocks")} />
             )}
             {sandboxTool === "blocks" && (
               <BlockExplorer mode={mode} setMode={setMode} onDecode={decodeInSandbox} source={sandboxSource} powLimitBits={REGTEST_BITS} refreshKey={sandboxVersion} />
             )}
-            {sandboxTool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={sandboxTx} onRequestHandled={() => setSandboxTx(null)} source={sandboxSource} />}
+            {sandboxTool === "decode" && <TransactionDecoder mode={mode} setMode={setMode} request={sandboxTx} onRequestHandled={() => setSandboxTx(null)} source={sandboxSource} onlyInStaleBlocks={(id) => sandbox.onlyInStaleBlocks(id)} />}
             {sandboxTool === "lab" && <ScriptLab />}
           </>
         )}

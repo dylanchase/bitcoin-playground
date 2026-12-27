@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { checkBlockDifficulty, fetchAndCheckBlock, type LoadedBlock } from "@playground/data";
+import { checkBlockDifficulty, fetchAndCheckBlock, type LoadedBlock, type StaleSummary } from "@playground/data";
 import {
   bytesToHex,
   checkProofOfWork,
@@ -12,7 +12,7 @@ import {
   type Span,
 } from "@playground/engine";
 import type { BlockStats } from "@playground/data";
-import { BLOCK_GLOSSARY, describeVersion, HEADER_SPAN_TEXT } from "./content/block";
+import { BLOCK_GLOSSARY, describeVersion, HEADER_SPAN_TEXT, STALE_TEXT } from "./content/block";
 import { formatBig, formatBtc, formatBytes, formatPower, formatTime, shortHex, timeAgo } from "./format";
 import { HashDisplay } from "./HashDisplay";
 import { MerklePanel } from "./MerklePanel";
@@ -30,6 +30,8 @@ interface Props {
   powLimitBits?: number;
   target: BlockTarget;
   tip: number | null;
+  /** Blocks that lost a race for their height, when the source keeps them (the sandbox). */
+  stale?: StaleSummary[] | null;
   mode: ViewMode;
   onOpen: (target: { hash?: string; height?: number }) => void;
   onDecode: (txid: string) => void;
@@ -46,7 +48,13 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
 
 export function BlockPage(props: Props) {
-  const { source, powLimitBits, target, tip, mode, onOpen, onDecode } = props;
+  const { source, powLimitBits, tip, stale, mode, onOpen, onDecode } = props;
+  /** Set when this block is not on the chain the source follows. */
+  const staleInfo = stale?.find((s) => s.hash === props.target.hash);
+  // A stale block's height comes from the list when the block was reached by its hash.
+  const target = staleInfo && props.target.height === null ? { ...props.target, height: staleInfo.height } : props.target;
+  /** The next block on a stale block's own branch, if there is one. */
+  const staleChild = staleInfo ? stale?.find((s) => s.header.prevBlockHash === target.hash) : undefined;
   const [data, setData] = useState<HeaderData | null>(null);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState<LoadedBlock | null>(null);
@@ -112,7 +120,7 @@ export function BlockPage(props: Props) {
   const pow = checkProofOfWork(header, powLimitBits);
   const diff = difficulty(header.bits);
   const hashMatches = pow.hash === target.hash;
-  const confirmations = target.height !== null && tip !== null ? tip - target.height + 1 : null;
+  const confirmations = !staleInfo && target.height !== null && tip !== null ? tip - target.height + 1 : null;
   const first = header.prevBlockHash.replace(/0/g, "") === "";
 
   return (
@@ -123,10 +131,27 @@ export function BlockPage(props: Props) {
             ◀ Previous block
           </button>
         )}
-        {target.height !== null && tip !== null && target.height < tip && (
-          <button onClick={() => onOpen({ height: target.height! + 1 })}>Next block ▶</button>
-        )}
+        {staleInfo
+          ? staleChild && <button onClick={() => onOpen({ hash: staleChild.hash, height: staleChild.height })}>Next block ▶</button>
+          : target.height !== null && tip !== null && target.height < tip && <button onClick={() => onOpen({ height: target.height! + 1 })}>Next block ▶</button>}
       </div>
+
+      {staleInfo && (
+        <div className="card stale-banner">
+          <p>
+            <strong>{STALE_TEXT.bannerTitle}</strong>
+          </p>
+          <p>
+            {STALE_TEXT.banner(staleInfo.height)}{" "}
+            {staleInfo.winner && (
+              <button className="link" onClick={() => onOpen({ hash: staleInfo.winner!, height: staleInfo.height })}>
+                {STALE_TEXT.openWinner}
+              </button>
+            )}
+          </p>
+          <p className="small">{staleInfo.checked === "full" ? STALE_TEXT.checkedFull : STALE_TEXT.checkedHeader}</p>
+        </div>
+      )}
 
       {!hashMatches && (
         <p className="error">
@@ -143,6 +168,7 @@ export function BlockPage(props: Props) {
             </p>
             <p>
               Mined at {formatTime(header.time)} ({timeAgo(header.time)}).
+              {staleInfo && <> {STALE_TEXT.confirmations}</>}
               {confirmations !== null && (
                 <>
                   {" "}
@@ -191,7 +217,10 @@ export function BlockPage(props: Props) {
             <dt>hash</dt>
             <dd><HashDisplay hash={pow.hash} /></dd>
             <dt>height</dt>
-            <dd>{target.height !== null ? target.height.toLocaleString("en-US") : "unknown (you reached this block by its hash)"}</dd>
+            <dd>
+              {target.height !== null ? target.height.toLocaleString("en-US") : "unknown (you reached this block by its hash)"}
+              {staleInfo && ` ${STALE_TEXT.detailHeight}`}
+            </dd>
             <dt>version</dt>
             <dd>0x{(header.version >>> 0).toString(16).padStart(8, "0")}: {describeVersion(header.version)}</dd>
             <dt>previous block</dt>

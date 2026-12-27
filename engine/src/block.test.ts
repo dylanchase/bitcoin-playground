@@ -4,6 +4,7 @@ import {
   bitsToTarget,
   blockHash,
   blockSubsidy,
+  blockWork,
   checkDifficultyRule,
   checkProofOfWork,
   coinbaseHeight,
@@ -110,6 +111,38 @@ describe("bits, targets and difficulty", () => {
   it("rejects a target above the easiest one allowed", () => {
     const { header } = parseBlockHeader(blocks[0]!.hex.slice(0, 160));
     expect(checkProofOfWork({ ...header, bits: 0x1e00ffff }).ok).toBe(false);
+  });
+});
+
+describe("work per block", () => {
+  // Expected values from Bitcoin Core at commit f53ba7ee780a (master, fetched 2026-12-25):
+  // src/test/pow_tests.cpp, GetBitsProof_test, and REGTEST_WORK_PER_BLOCK in test/functional/feature_minchainwork.py.
+  it("matches Bitcoin Core's GetBitsProof for the genesis block's target", () => {
+    expect(blockWork(0x1d00ffff)).toBe(0x100010001n);
+  });
+
+  it("gives 2 per block at regtest's easiest target, as Core's functional tests count it", () => {
+    expect(blockWork(REGTEST_BITS)).toBe(2n);
+  });
+
+  it("gives no work for targets that are zero, negative or too large, as Core does", () => {
+    for (const bits of [0x00000000, 0x01003456, 0x04923456, 0xff123456, 0x80010203, 0x21012345]) {
+      expect(blockWork(bits), bits.toString(16)).toBe(0n);
+    }
+  });
+
+  it("is about difficulty times the genesis block's work, for every real retarget", () => {
+    for (const e of epochs) {
+      const bits = parseBlockHeader(e.next.header).header.bits;
+      expect(Math.abs(Number(blockWork(bits)) / (e.difficulty * 0x100010001) - 1)).toBeLessThan(1e-9);
+    }
+  });
+
+  it("grows as the target shrinks", () => {
+    // Hand-computed, no real source: 2^256 / (0xffff * 2^232 + 1) = 256, rounded down. Used by the sim's tests.
+    expect(blockWork(0x2000ffff)).toBe(256n);
+    expect(blockWork(0x2000ffff)).toBeGreaterThan(blockWork(REGTEST_BITS));
+    expect(blockWork(0x1d00ffff)).toBeGreaterThan(blockWork(0x2000ffff));
   });
 });
 

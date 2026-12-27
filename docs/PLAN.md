@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document. Last updated after M8.5 (child pays for parent), the last M8 ticket.
+A living document. Last updated with #11 (stale blocks in the sandbox, branches ranked by work).
 
 ## Goals
 
@@ -47,7 +47,7 @@ Done and tested against real mainnet transactions (728 engine tests, 148 sim tes
   standard size) are separate from consensus rules. Wallets pick coins, add change, settle the fee and
   sign P2PKH, P2WPKH, Taproot key path (BIP86), P2WSH multisig (BIP67-sorted keys) and Taproot script-path multisig (`OP_CHECKSIGADD`, unspendable internal key). Refusals come with readable reasons: double spend, immature coinbase, missing
   inputs, bad signature, outputs over inputs, dust, low fee, non-final. Served through `ChainSource`, so the
-  block pages and transaction decoder show it unchanged. Replace-by-fee and relative time locks (BIP68) are enforced: by default any pending transaction can be replaced (full RBF, as Bitcoin Core does since version 28), or only one that signalled (BIP125's opt-in rule), with BIP125's fee rules either way (ADR 0011). Reorganizations work: the chain keeps side branches, undoes blocks from stored undo data, switches to a longer valid branch, returns payments to the mempool, and reverts if the new branch turns out invalid. `fork()` makes a rival copy to build a competing branch on.
+  block pages and transaction decoder show it unchanged. Replace-by-fee and relative time locks (BIP68) are enforced: by default any pending transaction can be replaced (full RBF, as Bitcoin Core does since version 28), or only one that signalled (BIP125's opt-in rule), with BIP125's fee rules either way (ADR 0011). Reorganizations work: the chain keeps side branches, undoes blocks from stored undo data, switches to the valid branch with the most work (computed from the headers; ties keep the first seen, ADR 0021), returns payments to the mempool, and reverts if the new branch turns out invalid. `fork()` makes a rival copy to build a competing branch on. Stale blocks are listed in the sandbox Blocks tab and open in the block page (ADR 0023); a test-only chain option mines at other difficulties (ADR 0022).
 - Experiments (M5, `sim/src/experiments/`): declarative steps (intro, prediction, action on a real chain,
   observations, explanation) run by one runner for both the Sandbox tab and the tests, so an experiment that
   stops being true fails CI. Eight built: Your first transaction, The stuck transaction (small blocks,
@@ -254,7 +254,7 @@ sandbox starts to feel too far away, M7 is the easiest one to defer.
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-None open right now. Decisions made so far: ADR 0001 to 0020.
+None open right now. Decisions made so far: ADR 0001 to 0023.
 
 ## Testing strategy
 

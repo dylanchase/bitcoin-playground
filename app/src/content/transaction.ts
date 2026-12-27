@@ -182,5 +182,9 @@ export const SPAN_TEXT: Record<string, { label: (i?: number, item?: number) => s
 };
 
 /** Shown when a transaction id is not known to the API: never seen, or forgotten (replaced and dropped versions are not kept). */
+/** Shown in the sandbox decoder for a transaction that is only in a stale block. */
+export const TX_ONLY_IN_STALE_BLOCK =
+  "This transaction is not on the chain this node follows, and not waiting in the mempool. It is only in a stale block: a reorganization took that block off the chain, and the new chain does not have this transaction, because it spent the same coins another way or the transaction no longer works there. Its outputs do not exist on the chain.";
+
 export const TX_NOT_FOUND =
   "The network does not know this transaction. If it was replaced by another version, or dropped from the mempool, nodes forget it and it can no longer be fetched. Only versions that were mined, or are still waiting, can be loaded by id.";

@@ -111,3 +111,6 @@ export const lastPaymentSignal = (signals: boolean) =>
 
 export const SHARED_WALLET_HELP =
   "A shared wallet needs several people to agree. In a multisig, 2-of-3 means any two of three keys must sign: one lost or stolen key is not enough to lose the money, nor to spend it. Pay to one, send from it, and untick a signer to see a node refuse an under-signed payment. The Taproot versions do the same job, but on the chain a Taproot payment looks like any other one, and only the keys that were used are revealed.";
+
+/** The Wallets tab's note after a reorganization. It links to the Blocks tab, which lists them. */
+export const staleSetAside = (n: number) => `${n} stale block${n === 1 ? "" : "s"} set aside`;

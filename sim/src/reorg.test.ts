@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { txid } from "@playground/engine";
+import { blockWork, REGTEST_BITS, serializeTransaction, txid } from "@playground/engine";
 import { SandboxChain, type Utxo } from "./chain";
 import { buildPayment, createWallet, walletBalance } from "./wallet";
 
@@ -9,9 +9,9 @@ const bob = createWallet("bob");
 const carol = createWallet("carol");
 const dave = createWallet("dave");
 
-function funded(blocks = 101) {
+function funded(blocks = 101, options: { difficultyRule?: "fixed" | "free" } = {}) {
   let t = 1_800_000_000;
-  const chain = new SandboxChain({ now: () => t++ });
+  const chain = new SandboxChain({ now: () => t++, ...options });
   chain.mine(alice.script, blocks);
   return chain;
 }
@@ -62,7 +62,8 @@ describe("a longer branch replaces the chain", () => {
     expect(win.reorg.returned).toEqual([id]);
     expect(win.reorg.dropped).toEqual([]);
 
-    // The payment is unconfirmed again, and waiting.
+    // The payment is unconfirmed again, and waiting: in the stale block too, but not only there.
+    expect(main.onlyInStaleBlocks(id)).toBe(false);
     expect(main.confirmations(id)).toBe(0);
     expect(main.mempool.has(id)).toBe(true);
     expect(walletBalance(main, bob)).toMatchObject({ spendable: 0n, incoming: COIN });
@@ -198,5 +199,142 @@ describe("orphans", () => {
     const v = main.submitBlock(blocks[1]!.block);
     expect(v).toMatchObject({ ok: false });
     if (!v.ok) expect(v.reason).toMatch(/never seen/);
+  });
+});
+
+/** About 256 hashes per block: one of these has as much work as 128 ordinary regtest blocks. */
+const HEAVY = 0x2000ffff;
+
+describe("the branch with the most work wins, not the longest", () => {
+  it("adds up each block's work along the chain", () => {
+    const main = funded(10);
+    expect(main.tip.chainWork).toBe(2n * 11n); // 11 blocks, genesis included, 2 each
+    expect(main.getBlock(5)!.chainWork).toBe(12n);
+  });
+
+  it("switches to a shorter branch that has more work", () => {
+    const main = funded(101, { difficultyRule: "free" });
+    const rival = main.fork();
+    const p = buildPayment(main, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    main.submitTransaction(p.tx);
+    main.mine(dave.script, 3); // three ordinary blocks: 6 more work
+    const [heavy] = rival.mine(carol.script, 1, { bits: HEAVY });
+    expect(heavy!.block.header.bits).toBe(HEAVY);
+
+    const v = main.submitBlock(heavy!.block);
+    expect(v).toMatchObject({ ok: true, status: "reorg" });
+    expect(main.height).toBe(102); // shorter than the 104 it had
+    expect(main.tip.hash).toBe(heavy!.hash);
+    expect(main.tip.chainWork).toBe(rival.tip.chainWork);
+    expect(main.reorgs[0]!.disconnected).toHaveLength(3);
+    expect(main.mempool.has(txid(p.tx))).toBe(true);
+  });
+
+  it("does not switch to a longer branch with less work", () => {
+    const main = funded(101, { difficultyRule: "free" });
+    const rival = main.fork();
+    main.mine(dave.script, 1, { bits: HEAVY });
+    const tip = main.tip.hash;
+    const work = main.tip.chainWork;
+    for (const b of rival.mine(carol.script, 3)) expect(main.submitBlock(b.block)).toMatchObject({ ok: true, status: "side" });
+    expect(main.tip.hash).toBe(tip);
+    expect(main.tip.chainWork).toBe(work);
+    expect(main.reorgs).toHaveLength(0);
+    expect(main.staleBlocks()).toHaveLength(3);
+  });
+
+  it("simply extends the chain with a heavier block on the tip", () => {
+    const main = funded(101, { difficultyRule: "free" });
+    const before = main.tip.chainWork;
+    const [b] = main.mine(dave.script, 1, { bits: HEAVY });
+    expect(main.tip.hash).toBe(b!.hash);
+    expect(main.tip.chainWork).toBe(before + blockWork(HEAVY));
+    expect(main.reorgs).toHaveLength(0);
+  });
+
+  it("keeps the chain's work as it was after a branch turns out invalid", () => {
+    const main = funded();
+    const rival = main.fork(main.height, { coinbaseMaturity: 0 });
+    main.mine(dave.script, 2);
+    const work = main.tip.chainWork;
+    const [f1] = rival.mine(alice.script);
+    const reward = rival.confirmedCoins(alice.script).find((c) => c.height === f1!.height)!;
+    rival.submitTransaction(buildPayment(rival, alice, { to: bob.address, amount: COIN, feeRate: 2, coins: [reward] }).tx);
+    const [f2, f3] = rival.mine(carol.script, 2);
+    expect(main.submitBlock(f1!.block)).toMatchObject({ ok: true, status: "side" });
+    expect(main.submitBlock(f2!.block)).toMatchObject({ ok: true, status: "side" }); // equal work: kept aside
+    expect(main.submitBlock(f3!.block).ok).toBe(false); // more work, but f2 is invalid
+    expect(main.tip.chainWork).toBe(work);
+    expect(main.tip.chainWork).toBe(2n * BigInt(main.height + 1));
+  });
+});
+
+describe("the difficulty rule", () => {
+  it("a fixed chain, the default, refuses a block at another difficulty", () => {
+    const main = funded();
+    expect(main.difficultyRule).toBe("fixed");
+    const rival = main.fork(main.height, { difficultyRule: "free" });
+    const [heavy] = rival.mine(carol.script, 1, { bits: HEAVY });
+    const v = main.submitBlock(heavy!.block);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toMatch(/difficulty is not the one this chain requires/);
+    expect(main.staleBlocks()).toEqual([]);
+  });
+
+  it("a fixed chain will not mine at another difficulty", () => {
+    const main = funded(5);
+    expect(() => main.mine(dave.script, 1, { bits: HEAVY })).toThrow(/difficulty/);
+    expect(() => main.mine(dave.script, 1, { bits: REGTEST_BITS })).not.toThrow();
+  });
+
+  it("a free chain refuses targets easier than regtest's, and bits that encode no target", () => {
+    const main = funded(5, { difficultyRule: "free" });
+    expect(() => main.mine(dave.script, 1, { bits: 0x2100ffff })).toThrow(/easier/);
+    expect(() => main.mine(dave.script, 1, { bits: 0x04923456 })).toThrow(/valid target/);
+    expect(main.height).toBe(5);
+  });
+
+  it("is kept by a fork", () => {
+    expect(funded(5, { difficultyRule: "free" }).fork().difficultyRule).toBe("free");
+    expect(funded(5).fork().difficultyRule).toBe("fixed");
+  });
+});
+
+describe("stale blocks", () => {
+  it("there are none on a chain that never forked", () => {
+    const main = funded();
+    main.mine(dave.script, 3);
+    expect(main.staleBlocks()).toEqual([]);
+  });
+
+  it("says how much of each one was checked", () => {
+    const main = funded();
+    const rival = main.fork();
+    main.mine(dave.script);
+    const lost = main.tip.hash;
+    const [r1, r2] = rival.mine(carol.script, 2);
+    main.submitBlock(r1!.block);
+    expect(main.staleBlocks().map((b) => [b.hash, b.checked])).toEqual([[r1!.hash, "header"]]); // seen, never on the chain
+    main.submitBlock(r2!.block);
+    expect(main.staleBlocks().map((b) => [b.hash, b.checked])).toEqual([[lost, "full"]]); // was on the chain once
+    expect(main.getBlock(r1!.hash)!.checked).toBe("full");
+  });
+
+  it("still has the transactions of a payment the reorganization dropped", () => {
+    const main = funded();
+    const rival = main.fork();
+    const p = buildPayment(main, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    main.submitTransaction(p.tx);
+    main.mine(dave.script);
+    const back = buildPayment(rival, alice, { to: alice.address, amount: COIN, feeRate: 2, coins: p.inputs });
+    rival.submitTransaction(back.tx);
+    rival.mine(carol.script, 2).forEach((b) => main.submitBlock(b.block));
+    const id = txid(p.tx);
+    expect(main.getTransaction(id)).toBeUndefined();
+    expect(main.rawTransaction(id)).toEqual(serializeTransaction(p.tx));
+    expect(main.rawTransaction("00".repeat(32))).toBeUndefined();
+    expect(main.onlyInStaleBlocks(id)).toBe(true);
+    expect(main.onlyInStaleBlocks(txid(back.tx))).toBe(false); // on the chain
+    expect(main.onlyInStaleBlocks("00".repeat(32))).toBe(false); // never seen
   });
 });

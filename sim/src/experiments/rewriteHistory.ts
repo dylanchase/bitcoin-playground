@@ -7,8 +7,8 @@ import type { Experiment } from "./types";
 export const rewriteHistory: Experiment = {
   id: "rewrite-history",
   title: "Rewrite history",
-  summary: "A payment is confirmed, then vanishes when a longer chain turns up. Learn why one confirmation is not enough.",
-  teaches: ["forks and stale blocks", "the longest chain rule", "reorganizations", "why you wait for confirmations"],
+  summary: "A payment is confirmed, then vanishes when a chain with more work turns up. Learn why one confirmation is not enough.",
+  teaches: ["forks and stale blocks", "the most-work rule", "reorganizations", "why you wait for confirmations"],
   setup: () => {
     const ctx = standardContext(101);
     // A rival miner starts from the same history, and will work in secret from here.
@@ -21,9 +21,9 @@ export const rewriteHistory: Experiment = {
       intro: "Alice pays Bob 1 bitcoin to buy something, and a miner puts the payment in a block. Bob, the shop, sees one confirmation.",
       predict: {
         question: "Bob sees the payment in a block. Is the money certainly his?",
-        options: ["Yes, it is in the blockchain", "Not certainly: a longer chain could still replace that block"],
+        options: ["Yes, it is in the blockchain", "Not certainly: a chain with more work could still replace that block"],
         answer: 1,
-        why: "The chain is whichever valid branch has the most work. A block is only as permanent as the work piled on top of it. One confirmation can be undone by someone who builds a longer chain, and the more blocks on top, the more work that takes.",
+        why: "The chain is whichever valid branch has the most work. A block is only as permanent as the work piled on top of it. One confirmation can be undone by someone who builds a chain with more work, and the more blocks on top, the more work that takes.",
       },
       button: "Pay Bob and mine a block",
       run: (ctx) => {
@@ -68,31 +68,31 @@ export const rewriteHistory: Experiment = {
       intro: "The rival now sends their first block to the network. It builds on the same block that Bob's payment block builds on, so it competes with it.",
       predict: {
         question: "The two blocks are at the same height. Does the network switch to the new one?",
-        options: ["Yes, it is the newest", "No: it stays on the one it saw first, until a branch gets longer"],
+        options: ["Yes, it is the newest", "No: it stays on the one it saw first, until a branch has more work"],
         answer: 1,
-        why: "Nodes follow the chain with the most work, and an equal branch does not beat it. Natural forks like this happen on the real network every few days, when two miners find a block at almost the same moment. The tie ends when one branch gets the next block.",
+        why: "Nodes follow the chain with the most work, and an equal branch does not beat it. Here every block has the same difficulty, so more work simply means more blocks. Natural forks like this happen on the real network every few days, when two miners find a block at almost the same moment. The tie ends when one branch gets the next block.",
       },
       button: "Reveal the first block",
       run: (ctx) => {
         const v = ctx.chain.submitBlock(ctx.memory.secret[0].block);
         if (!v.ok) throw new Error(v.reason);
         return [
-          { label: "The node says", value: v.status === "side" ? "valid, but kept on the side: not longer than the chain it has" : v.status },
+          { label: "The node says", value: v.status === "side" ? "valid, but kept on the side: no more work than the chain it has" : v.status },
           { label: "Bob's payment", value: `${ctx.chain.confirmations(txid(ctx.memory.payment.tx))} confirmation, still confirmed`, tone: "good" },
           { label: "Stale blocks", value: String(ctx.chain.staleBlocks().length) },
         ];
       },
-      explain: "A side block is not thrown away. The node remembers it, in case the branch it belongs to grows.",
+      explain: "A side block is not thrown away. The node remembers it, in case the branch it belongs to gets more work.",
       expect: (ctx) => must(ctx.chain.confirmations(txid(ctx.memory.payment.tx)) === 1, "still confirmed"),
     },
     {
       title: "Show the second one",
-      intro: "Now the rival's second block arrives. Their branch is one block longer than the public chain.",
+      intro: "Now the rival's second block arrives. Their branch is one block longer than the public chain, so it has more work.",
       predict: {
         question: "What happens to Bob's confirmed payment?",
         options: ["It stays: it was confirmed first", "It is unconfirmed: the block it was in is no longer on the best chain", "It is unconfirmed, and then mined again by the new chain automatically"],
         answer: 1,
-        why: "The node switches to the longer branch. Bob's block becomes stale. The payment would normally go back to the mempool, but here it spends a coin that the new chain already spent, so it is invalid there. It is gone.",
+        why: "The node switches to the branch with more work. Bob's block becomes stale. The payment would normally go back to the mempool, but here it spends a coin that the new chain already spent, so it is invalid there. It is gone.",
       },
       button: "Reveal the second block",
       run: (ctx) => {
@@ -100,7 +100,7 @@ export const rewriteHistory: Experiment = {
         if (!v.ok) throw new Error(v.reason);
         const id = txid(ctx.memory.payment.tx);
         return [
-          { label: "The node says", value: v.status === "reorg" ? "reorganized onto the longer branch" : v.status, tone: "bad" },
+          { label: "The node says", value: v.status === "reorg" ? "reorganized onto the branch with more work" : v.status, tone: "bad" },
           { label: "Blocks taken off", value: String(v.reorg?.disconnected.length ?? 0) },
           { label: "Bob's payment", value: ctx.chain.getTransaction(id) ? "still known" : "gone: its coin was spent another way", tone: "bad" },
           ...balances(ctx, ["bob", "alice"]),

@@ -78,6 +78,7 @@ export {
   bitsToTarget,
   blockHash,
   blockSubsidy,
+  blockWork,
   checkDifficultyRule,
   checkProofOfWork,
   coinbaseHeight,

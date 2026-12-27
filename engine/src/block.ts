@@ -122,6 +122,20 @@ export function difficulty(bits: number): number {
   return Number(bitsToTarget(POW_LIMIT_BITS)!) / Number(target);
 }
 
+/**
+ * The work a block at this difficulty proves: how many hashes, on average, it takes to find one. Nodes add this up
+ * along a branch ("chain work") and follow the branch with the most, not the one with the most blocks.
+ *
+ * It is 2^256 / (target + 1): the chance that one hash is at or below the target is (target + 1) / 2^256. Bitcoin
+ * Core's `GetBitsProof` computes the same number as `~target / (target + 1) + 1` to stay inside 256 bits. Like Core,
+ * a target that is zero, negative or too large encodes no work at all: 0.
+ */
+export function blockWork(bits: number): bigint {
+  const target = bitsToTarget(bits);
+  if (target === null || target === 0n) return 0n;
+  return (1n << 256n) / (target + 1n);
+}
+
 /** Reads a block hash (display hex) as the big number it is compared against the target as. */
 export function hashAsNumber(hash: string): bigint {
   return BigInt(`0x${hash}`);
