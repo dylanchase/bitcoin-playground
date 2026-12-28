@@ -110,8 +110,21 @@ export function pendingText(p: QueuePosition): string {
   return `It is in line for block ${p.block}: ${p.block - 1} full block${p.block === 2 ? "" : "s"} of better-paying payments are ahead of it.`;
 }
 
-export const RAISE_FEE_HELP =
-  "If it is taking too long, the sender can replace it with a version that pays more (replace-by-fee), or the receiver can pay a high fee on a second payment that spends the first one's output, so that miners take both. You can try both in the sandbox: the experiments 'The stuck transaction' and 'Rescue a stuck payment'.";
+/** The experiments this page points to by name. Each name is a link that opens that experiment. */
+export const EXPERIMENT_LINKS = {
+  stuck: { id: "stuck-transaction", title: "The stuck transaction" },
+  rescue: { id: "rescue-stuck-payment", title: "Rescue a stuck payment" },
+};
+
+/** Under the fee levels, followed by the link to the stuck payment experiment. */
+export const TRY_STUCK = "Want to see a payment get stuck, and fix it, without risking real money? Try the sandbox experiment";
+
+/** On a waiting payment. The link to the stuck payment experiment goes before `and`, the one to the rescue after it. */
+export const RAISE_FEE_HELP = {
+  before:
+    "If it is taking too long, the sender can replace it with a version that pays more (replace-by-fee), or the receiver can pay a high fee on a second payment that spends the first one's output, so that miners take both. You can try both in the sandbox:",
+  and: "and",
+};
 /** Beside a waiting payment's effective rate: a link to the experiment that shows where it comes from. */
 export const EFFECTIVE_RATE_LINK = "See how it works in the sandbox";
 

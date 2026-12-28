@@ -23,8 +23,10 @@ import {
   moodHeadline,
   pendingText,
   EFFECTIVE_RATE_LINK,
+  EXPERIMENT_LINKS,
   RAISE_FEE_HELP,
   SIX_CONFIRMATIONS,
+  TRY_STUCK,
   WAIT_CAVEAT,
   WATCH_INTRO,
   WATCH_MISSING,
@@ -82,6 +84,14 @@ export function FeeMarket({
         </dl>
       </details>
     </section>
+  );
+}
+
+function ExperimentLink({ to, onOpen }: { to: { id: string; title: string }; onOpen: (id: string) => void }) {
+  return (
+    <button className="link" onClick={() => onOpen(to.id)}>
+      {to.title}
+    </button>
   );
 }
 
@@ -145,7 +155,7 @@ function FeeLevels({ onOpenExperiments }: { onOpenExperiments: (id?: string) => 
           </table>
           <p className="small">{WAIT_CAVEAT}</p>
           <p className="small">
-            Want to see a payment get stuck, and fix it, without risking real money? <button onClick={() => onOpenExperiments()}>Open the sandbox experiments</button> and choose "The stuck transaction".
+            {TRY_STUCK} <ExperimentLink to={EXPERIMENT_LINKS.stuck} onOpen={onOpenExperiments} />.
           </p>
 
           <h3>How much waits at each fee rate</h3>
@@ -337,7 +347,7 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
         {helped && (
           <Fact label="Effective rate">
             {formatRate(effectiveRate)}, counting payments it is bundled with. This is the rate that decides.{" "}
-            <button className="link" onClick={() => onOpenExperiments("rescue-stuck-payment")}>{EFFECTIVE_RATE_LINK}</button>
+            <button className="link" onClick={() => onOpenExperiments(EXPERIMENT_LINKS.rescue.id)}>{EFFECTIVE_RATE_LINK}</button>
           </Fact>
         )}
         <Fact label="Ahead of it">{aheadText(position)}</Fact>
@@ -345,7 +355,12 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
         {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
       </dl>
       <p className="small">{WAIT_CAVEAT}</p>
-      {position.lastBlock > 1 && <p className="small">{RAISE_FEE_HELP} <button onClick={() => onOpenExperiments()}>Open the experiments</button></p>}
+      {position.lastBlock > 1 && (
+        <p className="small">
+          {RAISE_FEE_HELP.before} <ExperimentLink to={EXPERIMENT_LINKS.stuck} onOpen={onOpenExperiments} /> {RAISE_FEE_HELP.and}{" "}
+          <ExperimentLink to={EXPERIMENT_LINKS.rescue} onOpen={onOpenExperiments} />.
+        </p>
+      )}
       <RecreateButton known={{ txid, info, effectiveRate, relatives }} onOpen={onOpenScenario} />
       {decode}
       {updated(state.updatedAt)}
