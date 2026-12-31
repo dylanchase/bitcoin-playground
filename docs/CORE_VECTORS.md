@@ -29,8 +29,9 @@ so each vector falls into one of these:
   would refuse it. The skip is attributed per flag, so it cannot hide a failure caused by
   something else.
 - **Skipped: structure rules (`BADTX`).** Transactions that fail Core's `CheckTransaction`
-  (no inputs, duplicate inputs, negative outputs, ...). This engine has no
-  transaction-level checks yet; they arrive with block validation.
+  (no inputs, duplicate inputs, negative outputs, ...). The engine has no such checks. The
+  sandbox chain does (`validate` in `sim/src/chain.ts`), but these vectors run against the
+  engine only.
 - **Skipped: Taproot witness items** (`#SCRIPT#` style entries), if any appear in these files.
 
 ## Known gaps (`known-gaps.json`)
@@ -38,8 +39,8 @@ so each vector falls into one of these:
 All 16 are the same thing: **pre-BIP66 lax DER**. Before block 363,724, signatures only had
 to parse under OpenSSL's loose rules, so over-padded encodings were valid. Since BIP66,
 strict DER is consensus and this engine implements that. Core's vectors still test the old
-behaviour with `DERSIG` off. A full-history chain validator (M3 onward) would need a lax
-parser, applied only to blocks before that height.
+behaviour with `DERSIG` off. A full-history chain validator would need a lax
+parser, applied only to blocks before that height. Whether we want one is undecided (#7).
 
 The test fails if this list goes stale in either direction: a new failure not listed, or a
 listed vector that now passes.
@@ -71,4 +72,4 @@ on 2026-12-27).
 
 - **Core's `script_assets_test` data**, a large generated corpus of Taproot scripts. The BIP340
   and BIP341 published vectors do run (`taproot.test.ts`), as do real mainnet Taproot spends
-  (`taprootSpends.test.ts`).
+  (`taprootSpends.test.ts`). Whether to add it is undecided (#8).
