@@ -5,7 +5,19 @@ import { shortHex } from "./format";
 import { TaprootCard } from "./TaprootCard";
 
 /** Steps through a script trace one instruction at a time, showing the stack and what each op does. */
-export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNode }) {
+export function Stepper({
+  trace,
+  header,
+  note,
+  cantTell,
+}: {
+  trace: SpendTrace;
+  header?: ReactNode;
+  /** One more thing to say under the verdict. */
+  note?: string;
+  /** Said in place of the verdict, when the page cannot know whether the trace's answer is the right one. */
+  cantTell?: string;
+}) {
   const [pos, setPos] = useState(0);
   // A new trace (new transaction, or an edit in the script lab) starts again from the beginning.
   useEffect(() => setPos(0), [trace]);
@@ -32,8 +44,10 @@ export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNo
 
       {trace.taproot && <TaprootCard info={trace.taproot} />}
 
-      <div className={trace.valid ? "verdict ok" : trace.unsupported ? "verdict unknown" : "verdict bad"}>
-        {trace.valid ? (
+      <div className={cantTell ? "verdict unknown" : trace.valid ? "verdict ok" : trace.unsupported ? "verdict unknown" : "verdict bad"}>
+        {cantTell ? (
+          <>? {cantTell}</>
+        ) : trace.valid ? (
           trace.taproot?.path === "key" ? (
             <>✓ Valid: the signature is correct for this output's key.</>
           ) : trace.taproot ? (
@@ -52,6 +66,7 @@ export function Stepper({ trace, header }: { trace: SpendTrace; header?: ReactNo
         {trace.notes.map((n) => (
           <div key={n}>{n}</div>
         ))}
+        {note && <div>{note}</div>}
       </div>
 
       {lastPos === 0 ? (

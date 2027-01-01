@@ -28,6 +28,18 @@ describe("every preset does what its description promises", () => {
   }
 });
 
+describe("bytes typed by hand as a signature", () => {
+  const input = { ...PRESETS[0]!.input, scriptPubKey: "<alice.pub> OP_CHECKSIG OP_NOT" };
+
+  it("fail the whole script, not just the check, as on the network since BIP66", () => {
+    check({ ...input, scriptSig: "010203" }, { valid: false, error: /strict DER/ });
+  });
+
+  it("still get a plain no when there are none", () => {
+    check({ ...input, scriptSig: "OP_0" }, { valid: true });
+  });
+});
+
 describe("test keys", () => {
   it("are deterministic and distinct", () => {
     const keys = TEST_KEY_NAMES.map((n) => bytesToHex(testKey(n).publicKey));

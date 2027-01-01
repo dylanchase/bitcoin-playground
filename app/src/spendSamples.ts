@@ -9,6 +9,7 @@ export interface SpendSample {
 export const SPEND_SAMPLES: SpendSample[] = [
   { label: "First payment ever (2009, P2PK)", txid: "f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16" },
   { label: "Pay to public key hash (P2PKH)", txid: "8ff36e29a745243fecd27206c3663ad0a0f9376d24b032e78ca24fb81bafd897" },
+  { label: "An old, loosely encoded signature (2011)", txid: "f7fdd091fa6d8f5e7a8c2458f5c38faffff2d3f1406b6e4fe2c99dcc0d2d1cbb" },
   { label: "Native SegWit (P2WPKH)", txid: "f0cd759fba7ff764ac20ba17265605a5718cc126102e2c8586bdc64a31c462c9" },
   { label: "Multisig behind a script hash (P2SH)", txid: "50cfb5aaac166d93061c463a70ca4bd27fc1b417da6c02b7c20652901b6bb10a" },
   { label: "Multisig in SegWit (P2WSH)", txid: "4f78599286f95dea1d63f8bbf24bb8cf99ecebce98742e4198db9f92775e5ec9" },

@@ -16,6 +16,7 @@ import {
   ScriptError,
   type ScriptOp,
 } from "./script";
+import { isStrictSignatureEncoding, parseSignatureLax, type SignatureEncoding } from "./signatureEncoding";
 import type { Transaction } from "./transaction";
 
 const MAX_SCRIPT_SIZE = 10_000;
@@ -34,6 +35,11 @@ type Stack = Uint8Array[];
  */
 export interface SignatureChecker {
   readonly sigVersion: "base" | "witness_v0" | "tapscript";
+  /**
+   * Which rule an ECDSA signature's bytes have to follow. Absent means "strict", today's rule. The script runner applies
+   * it before calling `check`, which itself reads signatures loosely, as Bitcoin Core does.
+   */
+  readonly signatureEncoding?: SignatureEncoding;
   check(signature: Uint8Array, publicKey: Uint8Array, scriptCode: Uint8Array): boolean;
   /** OP_CHECKLOCKTIMEVERIFY: is the transaction's absolute locktime at least `lockTime`? */
   checkLockTime(lockTime: number): boolean;
@@ -100,20 +106,21 @@ function verifyEcdsa(signature: Uint8Array, hashFor: (hashType: number) => Uint8
   // The last byte of a Bitcoin signature is the hash type, not part of the DER encoding.
   if (signature.length === 0) return false;
   const hashType = signature[signature.length - 1]!;
-  const der = signature.slice(0, -1);
+  const compact = parseSignatureLax(signature.slice(0, -1));
   const key = normalizeHybridKey(publicKey);
-  if (!key) return false;
+  if (!compact || !key) return false;
   try {
-    return secp256k1.verify(der, hashFor(hashType), key, { prehash: false, lowS: false, format: "der" });
+    return secp256k1.verify(compact, hashFor(hashType), key, { prehash: false, lowS: false, format: "compact" });
   } catch {
-    return false; // malformed signature or public key
+    return false; // R or S out of range, or a malformed public key
   }
 }
 
 /** Checks legacy (pre-SegWit) ECDSA signatures against a transaction input. */
-export function legacySignatureChecker(tx: Transaction, inputIndex: number): SignatureChecker {
+export function legacySignatureChecker(tx: Transaction, inputIndex: number, signatureEncoding: SignatureEncoding = "strict"): SignatureChecker {
   return {
     sigVersion: "base",
+    signatureEncoding,
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => legacySignatureHash(tx, inputIndex, scriptCode, ht), publicKey),
     ...timelockChecks(tx, inputIndex),
@@ -121,14 +128,23 @@ export function legacySignatureChecker(tx: Transaction, inputIndex: number): Sig
 }
 
 /** Checks SegWit v0 ECDSA signatures (BIP143), which also commit to the amount being spent. */
-export function segwitV0SignatureChecker(tx: Transaction, inputIndex: number, value: bigint): SignatureChecker {
+export function segwitV0SignatureChecker(
+  tx: Transaction,
+  inputIndex: number,
+  value: bigint,
+  signatureEncoding: SignatureEncoding = "strict",
+): SignatureChecker {
   return {
     sigVersion: "witness_v0",
+    signatureEncoding,
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => segwitV0SignatureHash(tx, inputIndex, scriptCode, value, ht), publicKey),
     ...timelockChecks(tx, inputIndex),
   };
 }
+
+/** Thrown when a signature breaks the strict encoding rule: the script fails, whatever it would have done with a "no". */
+class SignatureEncodingError extends ScriptError {}
 
 /** One executed instruction, for step-through debugging and teaching. */
 export interface ScriptStep {
@@ -153,17 +169,19 @@ const DISABLED = new Set<number>([
 
 /**
  * Runs one script against `stack`, mutating it. Throws ScriptError if the script
- * fails. Pass `steps` to record a trace.
+ * fails. Pass `steps` to record a trace. Reports whether the script passed a signature
+ * that only the lax encoding rule allows.
  *
- * These are the consensus rules for legacy and SegWit v0 scripts. Optional
- * "policy" checks (minimal pushes, strict encodings and so on) are not applied.
+ * These are the consensus rules for legacy and SegWit v0 scripts, except NULLDUMMY
+ * (#32). Optional "policy" checks (minimal pushes, the public key and hash type
+ * encodings and so on) are not applied.
  */
 export function executeScript(
   script: Uint8Array,
   stack: Stack,
   checker: SignatureChecker,
   steps?: ScriptStep[],
-): void {
+): { looseSignature: boolean } {
   // Tapscript (BIP342) drops the script size and operation count limits: signature checks are
   // limited by a budget tied to the witness size instead.
   const tap = checker.sigVersion === "tapscript";
@@ -175,6 +193,7 @@ export function executeScript(
   let codeSeparatorEnd = 0; // byte offset where the signed script starts
   let codeSeparatorPosition = 0xffffffff; // tapscript: index of the last OP_CODESEPARATOR, which signatures commit to
   let currentIndex = 0;
+  let looseSignature = false;
 
   const pop = (): Uint8Array => {
     const item = stack.pop();
@@ -253,6 +272,7 @@ export function executeScript(
   });
 
   if (branches.length > 0) throw new ScriptError("unbalanced OP_IF / OP_ENDIF");
+  return { looseSignature };
 
   /**
    * Tapscript signature rule: an empty signature is a quiet "no"; any other signature must be
@@ -263,6 +283,16 @@ export function executeScript(
     if (signature.length === 0) return false;
     if (!checker.checkSchnorr) throw new ScriptError("this checker cannot verify Schnorr signatures");
     return checker.checkSchnorr(signature, publicKey, codeSeparatorPosition);
+  }
+
+  /**
+   * BIP66, applied to each ECDSA signature just before it is verified, even if the public key is nonsense. An empty one is
+   * allowed: it is how a script is given a plain "no".
+   */
+  function checkEncoding(signature: Uint8Array): void {
+    if (signature.length === 0 || isStrictSignatureEncoding(signature)) return;
+    if (checker.signatureEncoding !== "lax") throw new SignatureEncodingError("a signature is not in the strict DER encoding");
+    looseSignature = true;
   }
 
   function step(op: ScriptOp, executing: boolean): void {
@@ -443,6 +473,7 @@ export function executeScript(
       case OP.OP_CHECKSIGVERIFY: {
         const publicKey = pop();
         const signature = pop();
+        if (!tap) checkEncoding(signature);
         const ok = tap
           ? tapscriptSignatureOk(signature, publicKey)
           : checker.check(signature, publicKey, scriptCodeWithout([signature]));
@@ -475,6 +506,8 @@ export function executeScript(
         let sigIndex = 0;
         let keyIndex = 0;
         while (sigIndex < sigs.length && sigs.length - sigIndex <= keys.length - keyIndex) {
+          // Only the signatures that are tried have their encoding looked at.
+          checkEncoding(sigs[sigIndex]!);
           if (checker.check(sigs[sigIndex]!, keys[keyIndex]!, scriptCode)) sigIndex++;
           keyIndex++;
         }
@@ -502,6 +535,10 @@ export interface SpendTrace {
   /** True when `valid` is false only because the engine lacks a feature (e.g. Taproot), not because the spend is bad. */
   unsupported?: boolean;
   error?: string;
+  /** True when the script failed because a signature is not strictly encoded, which old blocks allowed. */
+  badSignatureEncoding?: boolean;
+  /** Set on a valid spend that relied on the lax rule: today's rule would refuse one of its signatures. */
+  looseSignature?: boolean;
   /** In order: scriptSig, scriptPubKey, then redeem / witness scripts if the spend has them. */
   phases: SpendPhase[];
   finalStack: string[];
@@ -540,6 +577,11 @@ export function verifySpend(
      * its signatures commit to all of them. Without it a Taproot spend reports "can't check yet".
      */
     prevouts?: PrevOutput[];
+    /**
+     * "strict" (the default) is today's rule. "lax" is for spends mined before BIP66; see `mainnetSignatureEncoding`.
+     * It is the only rule this function lets go back in time: every other rule is today's.
+     */
+    signatureEncoding?: SignatureEncoding;
   } = {},
 ): SpendTrace {
   // Recording a step trace copies the whole stack at every instruction. That is what the
@@ -554,20 +596,21 @@ export function verifySpend(
   }
 
   let stack: Stack = [];
+  let looseSignature = false;
   const run = (name: string, script: Uint8Array, onStack: Stack, checker: SignatureChecker) => {
     const steps: ScriptStep[] = [];
     trace.phases.push({ name, script, steps });
-    executeScript(script, onStack, checker, recordSteps ? steps : undefined);
+    if (executeScript(script, onStack, checker, recordSteps ? steps : undefined).looseSignature) looseSignature = true;
   };
   const requireTrue = (what: string) => {
     const top = stack[stack.length - 1];
     if (!top || !castToBool(top)) throw new ScriptError(`${what} finished with a false or empty stack`);
   };
 
-  const base = legacySignatureChecker(tx, inputIndex);
+  const base = legacySignatureChecker(tx, inputIndex, options.signatureEncoding);
   const runWitnessProgram = (program: WitnessProgram, nestedInP2sh: boolean) => {
     stack = [];
-    const segwit = segwitV0SignatureChecker(tx, inputIndex, prevOut.value);
+    const segwit = segwitV0SignatureChecker(tx, inputIndex, prevOut.value, options.signatureEncoding);
     if (program.version === 1 && program.program.length === 32 && !nestedInP2sh) {
       verifyTaprootSpend({
         program: program.program,
@@ -626,9 +669,11 @@ export function verifySpend(
 
     if (!hadWitness && input.witness.length > 0) throw new ScriptError("witness data on a non-SegWit spend");
     trace.valid = true;
+    if (looseSignature) trace.looseSignature = true;
   } catch (e) {
     trace.error = e instanceof Error ? e.message : String(e);
     trace.unsupported = e instanceof NotImplementedError;
+    if (e instanceof SignatureEncodingError) trace.badSignatureEncoding = true;
   }
   trace.finalStack = snapshot(stack);
   return trace;

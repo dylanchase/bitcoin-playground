@@ -995,6 +995,8 @@ function explainScriptError(error: string | undefined): string {
   if (!error) return "its script failed.";
   const hints: [RegExp, string][] = [
     [/stack underflow|invalid stack operation/i, "the script wanted more items than it was given. For a multisig this usually means too few signatures."],
+    // Before the next one, whose words it shares: this signature was never checked against anything.
+    [/strict DER/, "its bytes are not laid out the one way the rules allow, so a node refuses the spend without checking who signed."],
     [/signature|schnorr|ecdsa/i, "a signature did not match. Either the wrong key signed, or the transaction was changed after it was signed."],
     [/false|empty stack/i, "the script ran but did not come out true, so the conditions for spending were not met (for a multisig: not enough valid signatures)."],
   ];

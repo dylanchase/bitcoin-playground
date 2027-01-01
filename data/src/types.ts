@@ -53,6 +53,11 @@ export interface ChainSource {
   getTxHex(txid: string): Promise<string>;
   getMempoolTxids(): Promise<string[]>;
   /**
+   * The height of the block a transaction is in, or null if it is in none yet. Fails if that cannot be found out.
+   * Optional: only mempool.space needs it, to know which rules an old spend was mined under.
+   */
+  getTxHeight?(txid: string): Promise<number | null>;
+  /**
    * Blocks that are not on the chain this source follows, highest first. Optional: the sandbox has it, mempool.space has no
    * such list. A real node could answer it (Bitcoin Core's getchaintips lists the tips of side branches).
    */
