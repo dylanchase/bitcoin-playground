@@ -2,6 +2,8 @@ export type { BlockStats, ChainSource, RecentBlock, StaleBlock } from "./types";
 export { checkBlockDifficulty, fetchAndCheckBlock, fetchBlockHeader, fetchRecentBlocks, fetchStaleBlocks, forPage } from "./blocks";
 export type { BlockSummary, LoadedBlock, StaleSummary } from "./blocks";
 export { createMempoolSpaceSource } from "./mempoolSpace";
+export { checkSpend } from "./spendCheck";
+export type { EncodingRuling, SpendCheck } from "./spendCheck";
 export { createApiClient, MEMPOOL_SPACE_MAINNET, RateLimitedError } from "./apiClient";
 export type { ApiClient, ApiWait, Requester } from "./apiClient";
 export { fetchTransaction, resolvePrevout, resolvePrevouts } from "./prevouts";

@@ -249,6 +249,20 @@ describe("what the node refuses", () => {
     expect(chain.submitTransaction(forged)).toMatchObject({ ok: false, code: "bad-script" });
   });
 
+  it("a signature that is not strictly encoded is refused for that, not as a wrong signature", () => {
+    const chain = fundedChain();
+    const p = buildPayment(chain, alice, { to: bob.address, amount: COIN, feeRate: 2 });
+    const padded = structuredClone(p.tx);
+    // A byte slipped in before the hash type: the same R and S, which BIP66 no longer lets through.
+    const signature = padded.inputs[0]!.witness[0]!;
+    padded.inputs[0]!.witness[0] = Uint8Array.of(...signature.slice(0, -1), 0, signature.at(-1)!);
+    const verdict = chain.submitTransaction(padded);
+    expect(verdict).toMatchObject({ ok: false, code: "bad-script" });
+    if (verdict.ok) return;
+    expect(verdict.reason).toContain("strict DER");
+    expect(verdict.reason).not.toContain("did not match");
+  });
+
   it("spending someone else's coin", () => {
     const chain = fundedChain();
     const stolen = chain.confirmedCoins(alice.script).filter((c) => chain.isMature(c))[0]!;

@@ -3,31 +3,38 @@
 The engine is checked against the test data that Bitcoin Core itself uses. The four
 files live in `engine/src/fixtures/core/` and were downloaded unchanged from
 `src/test/data/` in the [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) repository
-(MIT licensed, like this project) on 2026-12-12. The harness is
+(MIT licensed, like this project) on 2026-12-12. The script and transaction files are those of its `master` branch
+(identical on 2027-01-01), which has more vectors than the `v30.0` release. The harness is
 `engine/src/coreVectors/core.test.ts`, and `npm test` runs it.
 
 | File | What it checks | Result |
 |---|---|---|
 | `sighash.json` | the legacy signature hash, on 500 random transactions | **500 match** |
-| `script_tests.json` | whole scripts, with flags: 1,284 vectors | 1,108 match, 167 skipped, 9 known gaps |
-| `tx_valid.json` | whole transactions Core accepts: 122 | 115 match, 7 known gaps |
-| `tx_invalid.json` | whole transactions Core rejects: 98 | 72 rejected as expected, 26 skipped |
+| `script_tests.json` | whole scripts, with flags: 1,284 vectors | 1,137 match, 147 skipped |
+| `tx_valid.json` | whole transactions Core accepts: 122 | **122 match** |
+| `tx_invalid.json` | whole transactions Core rejects: 98 | 69 rejected as expected, 29 skipped |
 
 ## Flags, and why some vectors are skipped
 
 Core's vectors carry *script verification flags*. Some are consensus rules, some are
 optional "policy" rules that only the mempool enforces. This engine implements consensus,
-so each vector falls into one of these:
+so each vector falls into one of these.
+
+One consensus rule can be switched: how a signature is encoded. A vector is run with the strict rule if `DERSIG`, `LOW_S`
+or `STRICTENC` is on, and with the lax one from before BIP66 if all are off, as Core does.
 
 - **Run and must match.** Everything that does not need the cases below.
 - **Skipped: needs a rule switched off.** P2SH, SegWit, `CHECKLOCKTIMEVERIFY` and
   `CHECKSEQUENCEVERIFY` are always on here. A vector that tests the world *before* them
   cannot be run faithfully.
 - **Skipped: policy-only failure.** The vector expects a failure that only exists because an
-  optional policy flag is on (`MINIMALDATA`, `STRICTENC`, `NULLDUMMY`, `CLEANSTACK` and so
+  optional policy flag is on (`MINIMALDATA`, `STRICTENC`, `CLEANSTACK` and so
   on), and this engine accepted the script. A block could legally contain it; Core's mempool
   would refuse it. The skip is attributed per flag, so it cannot hide a failure caused by
   something else.
+- **Skipped: `NULLDUMMY`.** This one is **not** policy: since SegWit the extra item that `CHECKMULTISIG` takes must be
+  empty, and the engine does not check it (#32). It accounts for `script_tests` 1133, 1135 and 1326 and `tx_invalid` 53, 55
+  and 57.
 - **Skipped: structure rules (`BADTX`).** Transactions that fail Core's `CheckTransaction`
   (no inputs, duplicate inputs, negative outputs, ...). The engine has no such checks. The
   sandbox chain does (`validate` in `sim/src/chain.ts`), but these vectors run against the
@@ -36,14 +43,11 @@ so each vector falls into one of these:
 
 ## Known gaps (`known-gaps.json`)
 
-All 16 are the same thing: **pre-BIP66 lax DER**. Before block 363,724, signatures only had
-to parse under OpenSSL's loose rules, so over-padded encodings were valid. Since BIP66,
-strict DER is consensus and this engine implements that. Core's vectors still test the old
-behaviour with `DERSIG` off. A full-history chain validator would need a lax
-parser, applied only to blocks before that height. Whether we want one is undecided (#7).
+None. There were 16, all signatures encoded the way only blocks before 363,725 allowed; #7 added the lax parser (ADR 0029).
+Of those 16, three were over-padded. The others were numbers missing their leading zero byte, so that they read as
+negative, or extra bytes after the signature.
 
-The test fails if this list goes stale in either direction: a new failure not listed, or a
-listed vector that now passes.
+The test fails if the list goes stale in either direction: a new failure not listed, or a listed vector that now passes.
 
 ## What running them found
 

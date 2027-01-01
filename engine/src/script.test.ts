@@ -31,6 +31,8 @@ const neverChecker: SignatureChecker = {
 };
 const alwaysChecker: SignatureChecker = {
   sigVersion: "base",
+  // It accepts any bytes as a signature, so the rule about how one is encoded has to be the lax one.
+  signatureEncoding: "lax",
   check: () => true,
   checkLockTime: () => true,
   checkSequence: () => true,

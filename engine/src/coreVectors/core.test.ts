@@ -3,6 +3,7 @@ import { bytesToHex, hexToBytes } from "../bytes";
 import { hashToDisplayHex } from "../hash";
 import { verifySpend } from "../interpreter";
 import { legacySignatureHash } from "../sighash";
+import type { SignatureEncoding } from "../signatureEncoding";
 import { parseTransaction, txid, type Transaction } from "../transaction";
 import { classifyScript } from "../address";
 import knownGaps from "../fixtures/core/known-gaps.json";
@@ -58,14 +59,18 @@ describe("sighash.json: the legacy signature hash", () => {
 /** Rules that are always on in this engine. A vector that turns one off cannot be run faithfully. */
 const ALWAYS_ON = ["P2SH", "WITNESS", "CHECKLOCKTIMEVERIFY", "CHECKSEQUENCEVERIFY"] as const;
 
+/** Core checks the strict signature encoding if any of these is on (`CheckSignatureEncoding`). DERSIG is the consensus one. */
+const STRICT_ENCODING = ["DERSIG", "LOW_S", "STRICTENC"];
+const encodingUnder = (flags: Set<string>): SignatureEncoding => (STRICT_ENCODING.some((f) => flags.has(f)) ? "strict" : "lax");
+
 /**
- * Optional "policy" flags we do not implement, and the errors each one can cause. If a vector
- * expects one of those errors, with that flag switched on, and we accepted the script, that is
- * a known difference, not a bug: Core's mempool would refuse it, but a block could contain it.
+ * Flags we do not implement, and the errors each one can cause. If a vector expects one of those
+ * errors, with that flag switched on, and we accepted the script, that is a known difference, not a
+ * bug. All but one are "policy": Core's mempool would refuse it, but a block could contain it.
+ * NULLDUMMY is the exception: it is consensus since SegWit, and we do not enforce it yet (#32).
  */
 const POLICY_FLAG_ERRORS: Record<string, string[]> = {
-  STRICTENC: ["SIG_DER", "SIG_HASHTYPE", "PUBKEYTYPE"],
-  DERSIG: ["SIG_DER"],
+  STRICTENC: ["SIG_HASHTYPE", "PUBKEYTYPE"],
   LOW_S: ["SIG_HIGH_S"],
   MINIMALDATA: ["MINIMALDATA", "SCRIPTNUM"],
   NULLDUMMY: ["SIG_NULLDUMMY"],
@@ -139,7 +144,7 @@ describe("script_tests.json: whole scripts", () => {
         }
         const { credit, spend } = creditingAndSpending(scriptSig, scriptPubKey, value, witness);
         void credit;
-        const trace = verifySpend(spend, 0, { scriptPubKey, value }, { trace: false });
+        const trace = verifySpend(spend, 0, { scriptPubKey, value }, { trace: false, signatureEncoding: encodingUnder(flags) });
         if (expected === "OK") {
           outcomes.push({ id, result: trace.valid ? "pass" : "fail", why: trace.valid ? undefined : `expected OK, got: ${trace.error}` });
         } else if (!trace.valid) {
@@ -164,13 +169,12 @@ describe("script_tests.json: whole scripts", () => {
 
 type TxCase = [[string, number, string, number?][], string, string];
 
-function runTx(row: TxCase, applyFlags: boolean): { inputs: boolean[]; skipReason?: string } | { threw: string } {
+function runTx(row: TxCase, signatureEncoding: SignatureEncoding): { inputs: boolean[]; skipReason?: string } | { threw: string } {
   const [prevouts, hex] = row;
   const prev = new Map<string, { scriptPubKey: Uint8Array; value: bigint }>();
   for (const [hash, index, script, amount] of prevouts) {
     prev.set(`${hash}:${index >>> 0}`, { scriptPubKey: parseCoreScript(script), value: BigInt(amount ?? 0) });
   }
-  void applyFlags;
   let tx: Transaction;
   try {
     tx = parseTransaction(hex);
@@ -180,7 +184,7 @@ function runTx(row: TxCase, applyFlags: boolean): { inputs: boolean[]; skipReaso
   const inputs = tx.inputs.map((input, i) => {
     const out = prev.get(`${input.prevTxid}:${input.vout}`);
     if (!out) return false;
-    return verifySpend(tx, i, out, { trace: false }).valid;
+    return verifySpend(tx, i, out, { trace: false, signatureEncoding }).valid;
   });
   return { inputs };
 }
@@ -203,7 +207,8 @@ describe("tx_valid.json: whole transactions Core accepts", () => {
         continue;
       }
       try {
-        const r = runTx(row, false);
+        // These rows list the flags to LEAVE OUT, so every flag not named is on.
+        const r = runTx(row, STRICT_ENCODING.every((f) => excluded.has(f)) ? "lax" : "strict");
         if ("threw" in r) outcomes.push({ id, result: "fail", why: `could not parse: ${r.threw}` });
         else if (r.inputs.every(Boolean)) outcomes.push({ id, result: "pass" });
         else outcomes.push({ id, result: "fail", why: `input(s) ${r.inputs.map((ok, n) => (ok ? -1 : n)).filter((n) => n >= 0).join(",")} rejected` });
@@ -228,7 +233,7 @@ describe("tx_invalid.json: whole transactions Core rejects", () => {
         continue;
       }
       try {
-        const r = runTx(row, true);
+        const r = runTx(row, encodingUnder(flags));
         if ("threw" in r || r.inputs.some((ok) => !ok)) outcomes.push({ id, result: "pass" });
         else if ([...flags].some((f) => f in POLICY_FLAG_ERRORS)) {
           outcomes.push({ id, result: "skip", why: `rejected only under a policy flag we do not implement (${[...flags].join(",")})` });

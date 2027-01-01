@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document: goals, status, what is next and what is undecided. Last updated with #30 (2027-01-01).
+A living document: goals, status, what is next and what is undecided. Last updated with #7 (2027-01-01).
 
 ## Goals
 
@@ -30,7 +30,8 @@ What a visitor can do is described in the [README](../README.md). What the engin
 differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts are in each PR, not here.
 
 **Known limits**
-- Signatures from before BIP66 (2015) that use loose DER encoding are rejected (#7).
+- `OP_CHECKMULTISIG`'s extra item may be anything. Since SegWit the network requires it to be empty (#32).
+- Signatures are read by the rule of their block (ADR 0029). Every other rule is today's, whatever a spend's age.
 - The Explore block check counts only the signature operations it can see without the coins being spent, and says so. The
   sandbox counts them all, but does not copy Core's other policies on them (ADR 0028).
 - Mempool and mining policy is simplified; the ADRs say where (0011, 0017, 0018, 0028).
@@ -39,18 +40,18 @@ differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts 
 ## What's next
 
 No feature is planned after M8; the next one needs an issue and probably a spec. Done since M8: one shared, gentle request
-queue for mempool.space (#28, ADR 0027), and the block limit on signature operations (#30, ADR 0028). Open issues:
+queue for mempool.space (#28, ADR 0027), the block limit on signature operations (#30, ADR 0028), and signatures from
+before BIP66 (#7, ADR 0029). Open issues:
+
+- #32, require the empty extra item in `CHECKMULTISIG`. Agreed as the next fix to the protocol core.
 
 - #10, fill in the repository's About panel. It changes public settings, so it waits for the author's go-ahead.
-- #7, #8 and #12 are ideas that need a decision first (below).
+- #8 and #12 are ideas that need a decision first (below).
 
 ## Decisions to make
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-- **#7: do we add lax DER parsing, for signatures from before BIP66?** A signature check of the whole chain would need it,
-  and so would stepping through the old spends that use loose encodings. If not, the issue closes, those spends keep
-  showing as invalid, and the 16 known gaps stay as they are.
 - **#8: do we run Core's `script_assets_test` corpus** (a large generated set of mostly Taproot cases)? First find out where
   it is published, its licence and size, and whether it covers anything our Taproot tests do not.
 - **#12: do we compare the sandbox's verdicts with a real `bitcoind`,** and in this repository or a separate one? It would
@@ -67,7 +68,7 @@ Pick an input of a real transaction and step through its scripts one opcode at a
 
 - **Teaches:** scripts as a stack machine, why P2PKH works, what a signature commits to.
 - **Done when:** any non-Taproot input of a real transaction can be stepped through, and the result matches the
-  network's view. *Met*, except for the pre-BIP66 signatures above. M7 added Taproot.
+  network's view. *Met;* #7 added the signatures from before BIP66. M7 added Taproot.
 
 ### M2. Three-level object view
 
@@ -91,8 +92,8 @@ It does not check the signatures in the block.
 
 Core's own script, transaction and signature-hash vectors, run through the engine. This found and fixed five gaps.
 
-- **Done when:** the supported subset passes, and unsupported cases are listed. *Met:* of 2,004 vectors, 1,795 give the
-  expected result, 193 are skipped and 16 are known gaps. [CORE_VECTORS.md](CORE_VECTORS.md) explains each group.
+- **Done when:** the supported subset passes, and unsupported cases are listed. *Met:* of 2,004 vectors, 1,828 give the
+  expected result and 176 are skipped. [CORE_VECTORS.md](CORE_VECTORS.md) explains each group.
 
 ### M4. Sandbox chain
 

@@ -62,6 +62,13 @@ export function createMempoolSpaceSource(api: Requester): ChainSource {
     getTxHex(txid) {
       return text(`/tx/${txid}/hex`);
     },
+    async getTxHeight(txid) {
+      const status = (await (await api.need(`/tx/${txid}/status`)).json()) as { confirmed?: boolean; block_height?: number };
+      // Only a clear "not confirmed" counts as one: anything else unexpected is a failure, not an answer.
+      if (status.confirmed === false) return null;
+      if (status.confirmed !== true || typeof status.block_height !== "number") throw new Error("the API did not say which block it is in");
+      return status.block_height;
+    },
     async getMempoolTxids() {
       return (await api.need("/mempool/txids")).json() as Promise<string[]>;
     },

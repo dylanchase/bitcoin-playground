@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { fetchTransaction, forPage, resolvePrevout, resolvePrevouts } from "@playground/data";
-import { classifyScript, isCoinbase, scriptToAsm, verifySpend, type PrevOutput, type SpendTrace, type Transaction } from "@playground/engine";
+import { useEffect, useRef, useState } from "react";
+import { checkSpend, fetchTransaction, forPage, resolvePrevout, resolvePrevouts, type EncodingRuling, type SpendCheck } from "@playground/data";
+import { classifyScript, isCoinbase, scriptToAsm, type PrevOutput, type Transaction } from "@playground/engine";
+import { OLD_SIGNATURES } from "./content/spend";
 import { formatBtc } from "./format";
 import { Stepper } from "./Stepper";
 import { SPEND_SAMPLES } from "./spendSamples";
@@ -12,9 +13,20 @@ interface Loaded {
   tx: Transaction;
 }
 
-interface Result {
+interface Result extends SpendCheck {
   prev: PrevOutput;
-  trace: SpendTrace;
+}
+
+/** What to say under the verdict about an old encoding. "unknown" replaces the verdict instead. */
+function encodingNote(ruling: EncodingRuling | undefined): string | undefined {
+  switch (ruling?.kind) {
+    case "old-block":
+      return OLD_SIGNATURES.oldBlock(ruling.height);
+    case "new-block":
+      return OLD_SIGNATURES.newBlock(ruling.height);
+    case "unconfirmed":
+      return OLD_SIGNATURES.unconfirmed;
+  }
 }
 
 /** Above this many inputs the viewer will not fetch every earlier transaction for a Taproot spend. */
@@ -40,6 +52,8 @@ export function SpendViewer({
   const [error, setError] = useState("");
 
   const loadSignal = useLatestSignal();
+  /** Block heights looked up so far, so that changing inputs does not ask again. Only found ones are kept. */
+  const heights = useRef(new Map<string, number>());
 
   async function load(id: string, input = 0) {
     const clean = id.trim().toLowerCase();
@@ -49,6 +63,7 @@ export function SpendViewer({
     }
     setTxidText(clean);
     setBusy(true);
+    setStatus("Loading…");
     setError("");
     const signal = loadSignal();
     try {
@@ -95,12 +110,21 @@ export function SpendViewer({
           if (loaded.tx.inputs.length > 1) setStatus(`Looking up all ${loaded.tx.inputs.length} inputs (Taproot signatures cover every one)…`);
           prevouts = await resolvePrevouts(chain, loaded.tx);
         }
-        const trace = verifySpend(loaded.tx, inputIndex, prev, { prevouts });
+        const getHeight = async () => {
+          const known = heights.current.get(loaded.txid);
+          if (known !== undefined) return known;
+          if (!chain.getTxHeight) throw new Error("this source cannot say which block a transaction is in");
+          setStatus(OLD_SIGNATURES.lookingUp);
+          const height = await chain.getTxHeight(loaded.txid);
+          if (height !== null) heights.current.set(loaded.txid, height);
+          return height;
+        };
+        const { trace, ruling } = await checkSpend(loaded.tx, inputIndex, prev, { prevouts, getHeight });
         if (!prevouts && trace.unsupported) {
           trace.error = `${trace.error}. This transaction has ${loaded.tx.inputs.length} inputs, which is too many to look up from here.`;
         }
         if (!page.signal.aborted) {
-          setResult({ prev, trace });
+          setResult({ prev, trace, ruling });
         }
       } catch (e) {
         if (!page.signal.aborted) setError(message(e));
@@ -167,6 +191,8 @@ export function SpendViewer({
       {result && (
         <Stepper
           trace={result.trace}
+          note={encodingNote(result.ruling)}
+          cantTell={result.ruling?.kind === "unknown" ? OLD_SIGNATURES.cantTell(result.ruling.reason) : undefined}
           header={
             <div className="card">
               <div>
