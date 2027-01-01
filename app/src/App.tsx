@@ -5,6 +5,7 @@ import { SandboxChain } from "@playground/sim";
 import { ExperimentsPage } from "./ExperimentsPage";
 import type { PreparedScenario } from "./Recreate";
 import { SandboxPanel, useChain } from "./SandboxPanel";
+import { ApiNotice } from "./ApiNotice";
 import { BlockExplorer } from "./BlockExplorer";
 import { FeeMarket } from "./FeeMarket";
 import { Interesting } from "./Interesting";
@@ -107,6 +108,7 @@ export function App() {
                 Decode a transaction
               </button>
             </nav>
+            <ApiNotice />
             {tool === "blocks" && <BlockExplorer mode={mode} setMode={setMode} onDecode={openTx} request={blockRequest} onRequestHandled={() => setBlockRequest(null)} />}
             {tool === "fees" && (
               <FeeMarket

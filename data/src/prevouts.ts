@@ -35,7 +35,8 @@ export async function resolvePrevout(
 
 /**
  * Resolves every input's previous output (needed for the fee). Each earlier
- * transaction is fetched once, a few at a time, to be gentle on the API.
+ * transaction is fetched once. At most `concurrency` are asked for at a time;
+ * the mempool.space source sends them one by one all the same.
  */
 export async function resolvePrevouts(
   source: ChainSource,
@@ -47,10 +48,17 @@ export async function resolvePrevouts(
   const txids = [...new Set(tx.inputs.map((input) => input.prevTxid))];
   const fetched = new Map<string, Transaction>();
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < txids.length) {
+    // One failure fails the whole lookup, so nobody should go on asking for the rest.
+    while (next < txids.length && !failed) {
       const txid = txids[next++]!;
-      fetched.set(txid, await fetchTransaction(source, txid));
+      try {
+        fetched.set(txid, await fetchTransaction(source, txid));
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, txids.length) }, worker));

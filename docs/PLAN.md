@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document: goals, status, what is next and what is undecided. Last updated with #26 (2026-12-30).
+A living document: goals, status, what is next and what is undecided. Last updated with #28 (2026-12-31).
 
 ## Goals
 
@@ -37,7 +37,8 @@ differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts 
 
 ## What's next
 
-No feature is planned after M8; the next one needs an issue and probably a spec. Open issues:
+No feature is planned after M8; the next one needs an issue and probably a spec. Done since M8: one shared, gentle request
+queue for mempool.space (#28, ADR 0027). Open issues:
 
 - #10, fill in the repository's About panel. It changes public settings, so it waits for the author's go-ahead.
 - #7, #8 and #12 are ideas that need a decision first (below).
@@ -175,4 +176,5 @@ mempool.space's projected-blocks picture is not built, to avoid copying it.
 - **Mempool realism.** Real policy (replacement rules, package relay, cluster limits) is
   large, and changes between Core versions. Mitigation: model only the pieces an experiment needs, and say what is simplified.
 - **API dependence.** mempool.space can limit, change or stop serving requests.
-  Mitigation: cache, ask gently, say so when it fails, and keep the `ChainSource` seam (ADR 0008).
+  Mitigation: cache, ask one thing at a time and back off (ADR 0027), say so when it fails, and keep the `ChainSource`
+  seam (ADR 0008).

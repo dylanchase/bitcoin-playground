@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { fetchTransaction, resolvePrevout, resolvePrevouts } from "@playground/data";
+import { fetchTransaction, forPage, resolvePrevout, resolvePrevouts } from "@playground/data";
 import { classifyScript, isCoinbase, scriptToAsm, verifySpend, type PrevOutput, type SpendTrace, type Transaction } from "@playground/engine";
 import { formatBtc } from "./format";
 import { Stepper } from "./Stepper";
 import { SPEND_SAMPLES } from "./spendSamples";
 import { source } from "./source";
+import { useLatestSignal } from "./useLatestSignal";
 
 interface Loaded {
   txid: string;
@@ -38,6 +39,8 @@ export function SpendViewer({
   const [status, setStatus] = useState("Loading…");
   const [error, setError] = useState("");
 
+  const loadSignal = useLatestSignal();
+
   async function load(id: string, input = 0) {
     const clean = id.trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(clean)) {
@@ -47,17 +50,20 @@ export function SpendViewer({
     setTxidText(clean);
     setBusy(true);
     setError("");
+    const signal = loadSignal();
     try {
-      const tx = await fetchTransaction(source, clean);
+      const tx = await fetchTransaction(forPage(source, signal), clean);
+      if (signal.aborted) return;
       setResult(null);
       setInputIndex(Math.min(input, tx.inputs.length - 1));
       setLoaded({ txid: clean, tx });
     } catch (e) {
+      if (signal.aborted) return;
       setLoaded(null);
       setResult(null);
       setError(`Could not load that transaction: ${message(e)}`);
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -74,36 +80,35 @@ export function SpendViewer({
       setBusy(false);
       return;
     }
-    let cancelled = false;
+    const page = new AbortController();
+    const chain = forPage(source, page.signal);
     setBusy(true);
     setStatus("Loading…");
     setError("");
     setResult(null);
     (async () => {
       try {
-        const prev = await resolvePrevout(source, loaded.tx, inputIndex);
+        const prev = await resolvePrevout(chain, loaded.tx, inputIndex);
         // Taproot signatures commit to the amount and script of EVERY input, so verifying one needs all of them.
         let prevouts: PrevOutput[] | undefined;
         if (classifyScript(prev.scriptPubKey).type === "p2tr" && loaded.tx.inputs.length <= MAX_TAPROOT_LOOKUPS) {
           if (loaded.tx.inputs.length > 1) setStatus(`Looking up all ${loaded.tx.inputs.length} inputs (Taproot signatures cover every one)…`);
-          prevouts = await resolvePrevouts(source, loaded.tx);
+          prevouts = await resolvePrevouts(chain, loaded.tx);
         }
         const trace = verifySpend(loaded.tx, inputIndex, prev, { prevouts });
         if (!prevouts && trace.unsupported) {
           trace.error = `${trace.error}. This transaction has ${loaded.tx.inputs.length} inputs, which is too many to look up from here.`;
         }
-        if (!cancelled) {
+        if (!page.signal.aborted) {
           setResult({ prev, trace });
         }
       } catch (e) {
-        if (!cancelled) setError(message(e));
+        if (!page.signal.aborted) setError(message(e));
       } finally {
-        if (!cancelled) setBusy(false);
+        if (!page.signal.aborted) setBusy(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => page.abort();
   }, [loaded, inputIndex]);
 
   return (

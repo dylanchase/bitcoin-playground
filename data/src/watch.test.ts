@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createApiClient, RateLimitedError } from "./apiClient";
 import { createMempoolCache } from "./mempoolCache";
 import { createMempoolSpaceFeeMarket } from "./mempoolSpaceFeeMarket";
 import { BLOCK_VSIZE, type FeeHistogram } from "./feeMarket";
@@ -74,6 +75,25 @@ describe("one look at a transaction", () => {
     const state = await observeTransaction(TXID, deps(source));
     expect(state).toMatchObject({ kind: "pending", feeRate: 2, effectiveRate: 12, relatives: { ancestors: 0, descendants: 1 } });
     if (state.kind === "pending") expect(state.position.block).toBe(1);
+  });
+
+  it("says when the parents and children could not be looked up, and uses the payment's own rate", async () => {
+    const { source } = fakeSource({ tx: () => pending(280) });
+    source.getCpfp = async () => Promise.reject(new Error("HTTP 500"));
+    expect(await observeTransaction(TXID, deps(source))).toMatchObject({ kind: "pending", effectiveRate: 2, relatives: "failed" });
+    source.getCpfp = async () => null; // a plain "not found" is an answer
+    expect(await observeTransaction(TXID, deps(source))).toMatchObject({ kind: "pending", effectiveRate: 2, relatives: null });
+  });
+
+  it("stops asking when it is rate limited, even by an optional lookup", async () => {
+    const limited = async () => Promise.reject(new RateLimitedError("slow down"));
+    const waiting = fakeSource({ tx: () => pending(280) });
+    waiting.source.getCpfp = limited;
+    await expect(observeTransaction(TXID, deps(waiting.source))).rejects.toThrow("slow down");
+    expect(waiting.calls.firstSeen).toBe(0);
+    const missing = fakeSource({});
+    missing.source.getReplacement = limited;
+    await expect(observeTransaction(TXID, deps(missing.source))).rejects.toThrow("slow down");
   });
 
   it("reports a confirmed payment with its confirmation count", async () => {
@@ -231,7 +251,7 @@ describe("watching a transaction", () => {
 describe("the mempool.space client, on recorded real responses", () => {
   const base = "https://example.test/api";
   const json = (body: unknown) => new Response(JSON.stringify(body));
-  const source = createMempoolSpaceFeeMarket({
+  const source = createMempoolSpaceFeeMarket(createApiClient({
     baseUrl: base,
     fetch: (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -249,7 +269,7 @@ describe("the mempool.space client, on recorded real responses", () => {
       if (path.startsWith("/v1/cpfp/")) return new Response("{}", { status: 500 });
       return new Response("Transaction not found", { status: 404 });
     }) as typeof fetch,
-  });
+  }));
 
   it("reads the mempool and its histogram", async () => {
     const m = await source.getMempool();

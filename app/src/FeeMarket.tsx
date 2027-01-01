@@ -25,14 +25,16 @@ import {
   EFFECTIVE_RATE_LINK,
   EXPERIMENT_LINKS,
   RAISE_FEE_HELP,
+  RELATIVES_FAILED,
   SIX_CONFIRMATIONS,
   TRY_STUCK,
   WAIT_CAVEAT,
   WATCH_INTRO,
   WATCH_MISSING,
+  watchFailed,
 } from "./content/feeMarket";
 import { formatBytes, formatTime, shortHex, timeAgo } from "./format";
-import { market, mempoolCache } from "./source";
+import { marketFor, mempoolCache } from "./source";
 import { RecreateButton, type PreparedScenario } from "./Recreate";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -192,13 +194,15 @@ function useWatch(txid: string | null): { state: WatchState | null; refresh: () 
   useEffect(() => {
     setState(null);
     if (!txid) return;
-    const watch = watchTransaction(market, txid, setState, { hidden: document.hidden, mempool: mempoolCache });
+    const page = new AbortController();
+    const watch = watchTransaction(marketFor(page.signal), txid, setState, { hidden: document.hidden, mempool: mempoolCache });
     watchRef.current = watch;
     const onVisibility = () => watch.setHidden(document.hidden);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       watch.stop();
+      page.abort();
       watchRef.current = null;
     };
   }, [txid]);
@@ -291,7 +295,7 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
 
   if (state.kind === "checking") return <p>Looking for the payment…</p>;
   if (state.kind === "invalid") return <p className="error">{state.reason}</p>;
-  if (state.kind === "error") return <p className="error">Could not reach the network: {state.message}. Trying again soon.</p>;
+  if (state.kind === "error") return <p className="error">{watchFailed(state.message)}</p>;
 
   if (state.kind === "missing") {
     return (
@@ -354,6 +358,7 @@ function WatchStatus({ state, txid, onRefresh, onDecode, onOpenBlock, onOpenExpe
         <Fact label="Next block needs">{position.lastBlock === 1 ? "It already pays enough." : `${formatRate(nextBlockRate)} or more, at the moment. It pays ${formatRate(effectiveRate)}.`}</Fact>
         {firstSeen && <Fact label="First seen">{timeAgo(firstSeen)}</Fact>}
       </dl>
+      {relatives === "failed" && <p className="small">{RELATIVES_FAILED}</p>}
       <p className="small">{WAIT_CAVEAT}</p>
       {position.lastBlock > 1 && (
         <p className="small">

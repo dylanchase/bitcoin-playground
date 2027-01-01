@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRecentBlocks, fetchStaleBlocks, type BlockSummary, type StaleSummary } from "@playground/data";
+import { fetchRecentBlocks, fetchStaleBlocks, forPage, type BlockSummary, type StaleSummary } from "@playground/data";
 import { blockHash, difficulty } from "@playground/engine";
 import { BlockPage, type BlockTarget } from "./BlockPage";
 import { STALE_TEXT } from "./content/block";
@@ -7,6 +7,7 @@ import { formatBig, formatBytes, timeAgo } from "./format";
 import { HashDisplay } from "./HashDisplay";
 import type { ChainSource } from "@playground/data";
 import { source as publicSource } from "./source";
+import { useLatestSignal } from "./useLatestSignal";
 import { ViewToggle, type ViewMode } from "./ViewToggle";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -38,11 +39,15 @@ export function BlockExplorer({
   const [recent, setRecent] = useState<BlockSummary[] | null>(null);
   /** Blocks that lost a race for their height. null when the source keeps no such list (the real chain's does not). */
   const [stale, setStale] = useState<StaleSummary[] | null>(null);
+  const [loading, setLoading] = useState(true);
   const [tip, setTip] = useState<number | null>(null);
   const [target, setTarget] = useState<BlockTarget | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const listSignal = useLatestSignal();
+  const openSignal = useLatestSignal();
 
   /** Reloads the list without blanking it, for when the chain changed underneath. */
   async function refreshQuietly() {
@@ -60,13 +65,19 @@ export function BlockExplorer({
     setError("");
     setRecent(null);
     setStale(null);
+    setLoading(true);
+    const signal = listSignal();
     try {
-      const [list, staleList] = await Promise.all([fetchRecentBlocks(source, 10), fetchStaleBlocks(source)]);
+      const chain = forPage(source, signal);
+      const [list, staleList] = await Promise.all([fetchRecentBlocks(chain, 10), fetchStaleBlocks(chain)]);
+      if (signal.aborted) return;
       setRecent(list);
       setStale(staleList);
       setTip(list[0]?.height ?? null);
     } catch (e) {
-      setError(`Could not load the latest blocks: ${message(e)}`);
+      if (!signal.aborted) setError(`Could not load the latest blocks: ${message(e)}`);
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
   }
 
@@ -89,12 +100,19 @@ export function BlockExplorer({
   /** Opens a block by hash, or by height (which needs one lookup to find the hash). */
   async function open(t: { hash?: string; height?: number }) {
     setError("");
+    const signal = openSignal();
     try {
-      const hash = t.hash ?? (await source.getBlockHash(t.height!));
+      const hash = t.hash ?? (await forPage(source, signal).getBlockHash(t.height!));
+      if (signal.aborted) return;
       setTarget({ hash: hash.trim(), height: t.height ?? null });
     } catch (e) {
-      setError(`Could not find that block: ${message(e)}`);
+      if (!signal.aborted) setError(`Could not find that block: ${message(e)}`);
     }
+  }
+
+  function backToList() {
+    openSignal(); // a block still being looked up is no longer wanted
+    setTarget(null);
   }
 
   async function submit(input: string) {
@@ -127,7 +145,7 @@ export function BlockExplorer({
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="A block height, or a block hash" spellCheck={false} aria-label="Block height or hash" />
         <button type="submit" disabled={busy}>Open</button>
         <button type="button" onClick={() => void open({ height: 0 })}>{source === publicSource ? "The first block ever" : "The first block"}</button>
-        {target && <button type="button" onClick={() => setTarget(null)}>Back to the list</button>}
+        {target && <button type="button" onClick={backToList}>Back to the list</button>}
       </form>
       {error && <p className="error">{error}</p>}
 
@@ -140,11 +158,11 @@ export function BlockExplorer({
         <>
           <div className="row">
             <h3 style={{ margin: 0 }}>Latest blocks</h3>
-            <button onClick={() => void refresh()} disabled={recent === null}>Refresh</button>
+            <button onClick={() => void refresh()} disabled={loading}>Refresh</button>
           </div>
-          {recent === null && !error && <p>Loading the latest blocks…</p>}
+          {loading && <p>Loading the latest blocks…</p>}
           {recent?.map((b) => (
-            <button key={b.hash} className="card block-row" onClick={() => setTarget({ hash: b.hash, height: b.height })}>
+            <button key={b.hash} className="card block-row" onClick={() => void open({ hash: b.hash, height: b.height })}>
               <span className="block-height">
                 #{b.height.toLocaleString("en-US")}
                 {stale?.some((s) => s.height === b.height) && (
@@ -164,7 +182,7 @@ export function BlockExplorer({
               <h3>{STALE_TEXT.listTitle}</h3>
               <p className="small">{STALE_TEXT.listIntro}</p>
               {stale.map((s) => (
-                <button key={s.hash} className="card block-row stale-row" onClick={() => setTarget({ hash: s.hash, height: s.height })}>
+                <button key={s.hash} className="card block-row stale-row" onClick={() => void open({ hash: s.hash, height: s.height })}>
                   <span className="block-height">
                     <span className="tag tag-stale">{STALE_TEXT.tag}</span> {STALE_TEXT.competedFor(s.height)}
                   </span>

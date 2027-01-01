@@ -1,13 +1,15 @@
-export type { BlockStats, ChainSource, StaleBlock } from "./types";
-export { checkBlockDifficulty, fetchAndCheckBlock, fetchBlockHeader, fetchRecentBlocks, fetchStaleBlocks } from "./blocks";
+export type { BlockStats, ChainSource, RecentBlock, StaleBlock } from "./types";
+export { checkBlockDifficulty, fetchAndCheckBlock, fetchBlockHeader, fetchRecentBlocks, fetchStaleBlocks, forPage } from "./blocks";
 export type { BlockSummary, LoadedBlock, StaleSummary } from "./blocks";
-export { createMempoolSpaceSource, MEMPOOL_SPACE_MAINNET } from "./mempoolSpace";
+export { createMempoolSpaceSource } from "./mempoolSpace";
+export { createApiClient, MEMPOOL_SPACE_MAINNET, RateLimitedError } from "./apiClient";
+export type { ApiClient, ApiWait, Requester } from "./apiClient";
 export { fetchTransaction, resolvePrevout, resolvePrevouts } from "./prevouts";
 export { createSandboxSource } from "./sandboxSource";
 export { BLOCK_VSIZE, MINUTES_PER_BLOCK, bytesAtOrAbove, feeBands, feeLevels, marketMood, queuePosition, waitRange } from "./feeMarket";
 export type { FeeBand, FeeHistogram, FeeLevel, MarketLevel, MarketMood, MempoolSummary, QueuePosition } from "./feeMarket";
-export { CONFIRMATIONS_SHOWN, checkTxid, observeTransaction, watchTransaction } from "./watch";
-export type { CpfpInfo, FeeMarketSource, TxInfo, Watch, WatchOptions, WatchState } from "./watch";
+export { CONFIRMATIONS_SHOWN, checkTxid, lookUpRelatives, observeTransaction, watchTransaction } from "./watch";
+export type { CpfpInfo, FeeMarketSource, Relatives, TxInfo, Watch, WatchOptions, WatchState } from "./watch";
 export { createMempoolSpaceFeeMarket } from "./mempoolSpaceFeeMarket";
 export { createMempoolCache } from "./mempoolCache";
 export type { MempoolCache } from "./mempoolCache";
@@ -33,4 +35,4 @@ export {
   summarizeReplacement,
 } from "./interesting";
 export type { AgeLookup, Budget, FeeLookup, FeePageTx, HighFee, InterestingSource, OldCoin, ReplacementSummary, ReplacementTree, ReplacementTx, ReplacementVersion, ScanCache } from "./interesting";
-export { backoffSeconds, createMempoolSpaceInteresting } from "./mempoolSpaceInteresting";
+export { createMempoolSpaceInteresting } from "./mempoolSpaceInteresting";
