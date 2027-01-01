@@ -2,6 +2,7 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { ripemd160, sha1 } from "@noble/hashes/legacy.js";
 import { bytesToHex, concatBytes } from "./bytes";
 import { sha256, sha256d } from "./hash";
+import type { MultisigDummy } from "./multisigDummy";
 import { OP, opcodeName } from "./opcodes";
 import { verifyTaprootSpend, type TaprootInfo } from "./taproot";
 import { legacySignatureHash, segwitV0SignatureHash } from "./sighash";
@@ -40,6 +41,8 @@ export interface SignatureChecker {
    * it before calling `check`, which itself reads signatures loosely, as Bitcoin Core does.
    */
   readonly signatureEncoding?: SignatureEncoding;
+  /** What CHECKMULTISIG's extra item may be. Absent means "empty", today's rule. */
+  readonly multisigDummy?: MultisigDummy;
   check(signature: Uint8Array, publicKey: Uint8Array, scriptCode: Uint8Array): boolean;
   /** OP_CHECKLOCKTIMEVERIFY: is the transaction's absolute locktime at least `lockTime`? */
   checkLockTime(lockTime: number): boolean;
@@ -116,11 +119,27 @@ function verifyEcdsa(signature: Uint8Array, hashFor: (hashType: number) => Uint8
   }
 }
 
+/**
+ * The rules that changed with a soft fork and that a caller may set back, to check a spend from before it. Each one is
+ * today's unless asked. Every other rule is always today's.
+ */
+export interface ScriptRules {
+  /** "lax" is for spends mined before BIP66; see `mainnetSignatureEncoding`. */
+  signatureEncoding?: SignatureEncoding;
+  /** "any" is for spends mined before SegWit; see `mainnetMultisigDummy`. */
+  multisigDummy?: MultisigDummy;
+}
+
 /** Checks legacy (pre-SegWit) ECDSA signatures against a transaction input. */
-export function legacySignatureChecker(tx: Transaction, inputIndex: number, signatureEncoding: SignatureEncoding = "strict"): SignatureChecker {
+export function legacySignatureChecker(
+  tx: Transaction,
+  inputIndex: number,
+  { signatureEncoding = "strict", multisigDummy = "empty" }: ScriptRules = {},
+): SignatureChecker {
   return {
     sigVersion: "base",
     signatureEncoding,
+    multisigDummy,
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => legacySignatureHash(tx, inputIndex, scriptCode, ht), publicKey),
     ...timelockChecks(tx, inputIndex),
@@ -132,11 +151,12 @@ export function segwitV0SignatureChecker(
   tx: Transaction,
   inputIndex: number,
   value: bigint,
-  signatureEncoding: SignatureEncoding = "strict",
+  { signatureEncoding = "strict", multisigDummy = "empty" }: ScriptRules = {},
 ): SignatureChecker {
   return {
     sigVersion: "witness_v0",
     signatureEncoding,
+    multisigDummy,
     check: (signature, publicKey, scriptCode) =>
       verifyEcdsa(signature, (ht) => segwitV0SignatureHash(tx, inputIndex, scriptCode, value, ht), publicKey),
     ...timelockChecks(tx, inputIndex),
@@ -145,6 +165,9 @@ export function segwitV0SignatureChecker(
 
 /** Thrown when a signature breaks the strict encoding rule: the script fails, whatever it would have done with a "no". */
 class SignatureEncodingError extends ScriptError {}
+
+/** Thrown when CHECKMULTISIG's extra item is not empty, under the rule that it must be. */
+class MultisigDummyError extends ScriptError {}
 
 /** One executed instruction, for step-through debugging and teaching. */
 export interface ScriptStep {
@@ -169,19 +192,20 @@ const DISABLED = new Set<number>([
 
 /**
  * Runs one script against `stack`, mutating it. Throws ScriptError if the script
- * fails. Pass `steps` to record a trace. Reports whether the script passed a signature
- * that only the lax encoding rule allows.
+ * fails. Pass `steps` to record a trace. Reports whether the script relied on an old
+ * rule: a signature that only the lax encoding allows, or a CHECKMULTISIG extra item
+ * that is not empty.
  *
- * These are the consensus rules for legacy and SegWit v0 scripts, except NULLDUMMY
- * (#32). Optional "policy" checks (minimal pushes, the public key and hash type
- * encodings and so on) are not applied.
+ * These are the consensus rules for legacy and SegWit v0 scripts. Optional "policy"
+ * checks (minimal pushes, the public key and hash type encodings and so on) are not
+ * applied.
  */
 export function executeScript(
   script: Uint8Array,
   stack: Stack,
   checker: SignatureChecker,
   steps?: ScriptStep[],
-): { looseSignature: boolean } {
+): { looseSignature: boolean; looseMultisigDummy: boolean } {
   // Tapscript (BIP342) drops the script size and operation count limits: signature checks are
   // limited by a budget tied to the witness size instead.
   const tap = checker.sigVersion === "tapscript";
@@ -194,6 +218,7 @@ export function executeScript(
   let codeSeparatorPosition = 0xffffffff; // tapscript: index of the last OP_CODESEPARATOR, which signatures commit to
   let currentIndex = 0;
   let looseSignature = false;
+  let looseMultisigDummy = false;
 
   const pop = (): Uint8Array => {
     const item = stack.pop();
@@ -272,7 +297,7 @@ export function executeScript(
   });
 
   if (branches.length > 0) throw new ScriptError("unbalanced OP_IF / OP_ENDIF");
-  return { looseSignature };
+  return { looseSignature, looseMultisigDummy };
 
   /**
    * Tapscript signature rule: an empty signature is a quiet "no"; any other signature must be
@@ -496,9 +521,8 @@ export function executeScript(
         if (sigCount < 0 || sigCount > keyCount) throw new ScriptError("invalid signature count");
         const sigs: Uint8Array[] = [];
         for (let i = 0; i < sigCount; i++) sigs.push(pop());
-
-        // Historical bug: CHECKMULTISIG pops one extra item. It is ignored, and must exist.
-        pop();
+        // Historical bug: CHECKMULTISIG pops one extra item. Core insists it is there before looking at any signature.
+        const extra = pop();
 
         // Signatures must appear in the same order as their keys. Both lists were
         // popped from the top, so walking them in step matches that order.
@@ -512,6 +536,13 @@ export function executeScript(
           keyIndex++;
         }
         const ok = sigIndex === sigs.length;
+
+        // Only after the signatures is the extra item looked at, as Core does: a badly encoded signature is reported
+        // first, and a multisig that comes out false still has this checked.
+        if (extra.length > 0) {
+          if (checker.multisigDummy !== "any") throw new MultisigDummyError("the extra item CHECKMULTISIG takes is not empty");
+          looseMultisigDummy = true;
+        }
         if (code === OP.OP_CHECKMULTISIG) return push(bool(ok));
         if (!ok) throw new ScriptError("OP_CHECKMULTISIGVERIFY failed");
         return;
@@ -539,6 +570,10 @@ export interface SpendTrace {
   badSignatureEncoding?: boolean;
   /** Set on a valid spend that relied on the lax rule: today's rule would refuse one of its signatures. */
   looseSignature?: boolean;
+  /** True when the script failed because CHECKMULTISIG's extra item is not empty, which old blocks allowed. */
+  badMultisigDummy?: boolean;
+  /** Set on a valid spend with a CHECKMULTISIG extra item that is not empty: today's rule would refuse it. */
+  looseMultisigDummy?: boolean;
   /** In order: scriptSig, scriptPubKey, then redeem / witness scripts if the spend has them. */
   phases: SpendPhase[];
   finalStack: string[];
@@ -570,18 +605,13 @@ export function verifySpend(
   tx: Transaction,
   inputIndex: number,
   prevOut: PrevOutput,
-  options: {
+  options: ScriptRules & {
     trace?: boolean;
     /**
      * The output spent by EVERY input of the transaction, in order. Only Taproot needs this, because
      * its signatures commit to all of them. Without it a Taproot spend reports "can't check yet".
      */
     prevouts?: PrevOutput[];
-    /**
-     * "strict" (the default) is today's rule. "lax" is for spends mined before BIP66; see `mainnetSignatureEncoding`.
-     * It is the only rule this function lets go back in time: every other rule is today's.
-     */
-    signatureEncoding?: SignatureEncoding;
   } = {},
 ): SpendTrace {
   // Recording a step trace copies the whole stack at every instruction. That is what the
@@ -597,20 +627,23 @@ export function verifySpend(
 
   let stack: Stack = [];
   let looseSignature = false;
+  let looseMultisigDummy = false;
   const run = (name: string, script: Uint8Array, onStack: Stack, checker: SignatureChecker) => {
     const steps: ScriptStep[] = [];
     trace.phases.push({ name, script, steps });
-    if (executeScript(script, onStack, checker, recordSteps ? steps : undefined).looseSignature) looseSignature = true;
+    const relied = executeScript(script, onStack, checker, recordSteps ? steps : undefined);
+    looseSignature ||= relied.looseSignature;
+    looseMultisigDummy ||= relied.looseMultisigDummy;
   };
   const requireTrue = (what: string) => {
     const top = stack[stack.length - 1];
     if (!top || !castToBool(top)) throw new ScriptError(`${what} finished with a false or empty stack`);
   };
 
-  const base = legacySignatureChecker(tx, inputIndex, options.signatureEncoding);
+  const base = legacySignatureChecker(tx, inputIndex, options);
   const runWitnessProgram = (program: WitnessProgram, nestedInP2sh: boolean) => {
     stack = [];
-    const segwit = segwitV0SignatureChecker(tx, inputIndex, prevOut.value, options.signatureEncoding);
+    const segwit = segwitV0SignatureChecker(tx, inputIndex, prevOut.value, options);
     if (program.version === 1 && program.program.length === 32 && !nestedInP2sh) {
       verifyTaprootSpend({
         program: program.program,
@@ -670,10 +703,12 @@ export function verifySpend(
     if (!hadWitness && input.witness.length > 0) throw new ScriptError("witness data on a non-SegWit spend");
     trace.valid = true;
     if (looseSignature) trace.looseSignature = true;
+    if (looseMultisigDummy) trace.looseMultisigDummy = true;
   } catch (e) {
     trace.error = e instanceof Error ? e.message : String(e);
     trace.unsupported = e instanceof NotImplementedError;
     if (e instanceof SignatureEncodingError) trace.badSignatureEncoding = true;
+    if (e instanceof MultisigDummyError) trace.badMultisigDummy = true;
   }
   trace.finalStack = snapshot(stack);
   return trace;

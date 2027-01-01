@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { checkSpend, fetchTransaction, forPage, resolvePrevout, resolvePrevouts, type EncodingRuling, type SpendCheck } from "@playground/data";
+import { checkSpend, fetchTransaction, forPage, resolvePrevout, resolvePrevouts, type SpendCheck } from "@playground/data";
 import { classifyScript, isCoinbase, scriptToAsm, type PrevOutput, type Transaction } from "@playground/engine";
-import { OLD_SIGNATURES } from "./content/spend";
+import { cantTellText, LOOKING_UP_HEIGHT, oldRuleNotes } from "./content/spend";
 import { formatBtc } from "./format";
 import { Stepper } from "./Stepper";
 import { SPEND_SAMPLES } from "./spendSamples";
@@ -15,18 +15,6 @@ interface Loaded {
 
 interface Result extends SpendCheck {
   prev: PrevOutput;
-}
-
-/** What to say under the verdict about an old encoding. "unknown" replaces the verdict instead. */
-function encodingNote(ruling: EncodingRuling | undefined): string | undefined {
-  switch (ruling?.kind) {
-    case "old-block":
-      return OLD_SIGNATURES.oldBlock(ruling.height);
-    case "new-block":
-      return OLD_SIGNATURES.newBlock(ruling.height);
-    case "unconfirmed":
-      return OLD_SIGNATURES.unconfirmed;
-  }
 }
 
 /** Above this many inputs the viewer will not fetch every earlier transaction for a Taproot spend. */
@@ -114,7 +102,7 @@ export function SpendViewer({
           const known = heights.current.get(loaded.txid);
           if (known !== undefined) return known;
           if (!chain.getTxHeight) throw new Error("this source cannot say which block a transaction is in");
-          setStatus(OLD_SIGNATURES.lookingUp);
+          setStatus(LOOKING_UP_HEIGHT);
           const height = await chain.getTxHeight(loaded.txid);
           if (height !== null) heights.current.set(loaded.txid, height);
           return height;
@@ -191,8 +179,8 @@ export function SpendViewer({
       {result && (
         <Stepper
           trace={result.trace}
-          note={encodingNote(result.ruling)}
-          cantTell={result.ruling?.kind === "unknown" ? OLD_SIGNATURES.cantTell(result.ruling.reason) : undefined}
+          extraNotes={oldRuleNotes(result)}
+          cantTell={cantTellText(result.ruling)}
           header={
             <div className="card">
               <div>

@@ -1,29 +1,39 @@
-import { mainnetSignatureEncoding, verifySpend, type PrevOutput, type SpendTrace, type Transaction } from "@playground/engine";
+import {
+  mainnetMultisigDummy,
+  mainnetSignatureEncoding,
+  verifySpend,
+  type PrevOutput,
+  type SpendTrace,
+  type Transaction,
+} from "@playground/engine";
+
+/** A rule that did not always hold: how a signature is encoded, or CHECKMULTISIG's extra item being empty. */
+export type OldRule = "signature" | "dummy";
 
 /**
- * What is known about a spend whose signature is not strictly encoded. Whether that is allowed depends only on the block
- * the spend is in.
+ * What is known about a spend that today's rules refuse for a rule old blocks did not have. Whether that is allowed
+ * depends only on the block the spend is in. `refused` is the rule today's check failed on.
  */
-export type EncodingRuling =
-  /** Mined before BIP66: the trace is the one under the lax rule. */
-  | { kind: "old-block"; height: number }
-  /** Mined under the strict rule, so it stays refused. A real chain has none of these. */
-  | { kind: "new-block"; height: number }
-  /** Not mined yet, so it can only go into a later block, where the strict rule applies. */
+export type HeightRuling = { refused: OldRule } & (
+  /** Mined: the trace is the one under the rules of that block. */
+  | { kind: "mined"; height: number }
+  /** Not mined yet, so it can only go into a later block, where today's rules apply. */
   | { kind: "unconfirmed" }
-  /** The height could not be looked up: the trace is the strict one, but it may be wrong. */
-  | { kind: "unknown"; reason: string };
+  /** The height could not be looked up: the trace follows today's rules, but it may be wrong. */
+  | { kind: "unknown"; reason: string }
+);
 
 export interface SpendCheck {
   trace: SpendTrace;
-  /** Only when today's rule refused a signature's encoding. */
-  ruling?: EncodingRuling;
+  /** Only when today's rules refused something that was once allowed. */
+  ruling?: HeightRuling;
 }
 
 /**
  * Checks a spend from the real chain. It is checked by today's rules first, which settles almost every spend with no
- * request at all. Only a signature refused for its encoding asks `getHeight` which block the spend is in (null: none
- * yet), and from before BIP66 it is run again under the rule of that time.
+ * request at all. Only a spend refused for a rule that did not always hold asks `getHeight` which block it is in (null:
+ * none yet), and is run again under the rules of that block. The two rules began at different heights, so each is set
+ * from the height on its own.
  */
 export async function checkSpend(
   tx: Transaction,
@@ -32,17 +42,17 @@ export async function checkSpend(
   { prevouts, getHeight }: { prevouts?: PrevOutput[]; getHeight: () => Promise<number | null> },
 ): Promise<SpendCheck> {
   const trace = verifySpend(tx, inputIndex, prevOut, { prevouts });
-  if (!trace.badSignatureEncoding) return { trace };
+  const refused: OldRule | undefined = trace.badSignatureEncoding ? "signature" : trace.badMultisigDummy ? "dummy" : undefined;
+  if (!refused) return { trace };
 
   let height: number | null;
   try {
     height = await getHeight();
   } catch (e) {
-    return { trace, ruling: { kind: "unknown", reason: e instanceof Error ? e.message : String(e) } };
+    return { trace, ruling: { refused, kind: "unknown", reason: e instanceof Error ? e.message : String(e) } };
   }
-  if (height === null) return { trace, ruling: { kind: "unconfirmed" } };
+  if (height === null) return { trace, ruling: { refused, kind: "unconfirmed" } };
 
-  const signatureEncoding = mainnetSignatureEncoding(height);
-  if (signatureEncoding === "strict") return { trace, ruling: { kind: "new-block", height } };
-  return { trace: verifySpend(tx, inputIndex, prevOut, { prevouts, signatureEncoding }), ruling: { kind: "old-block", height } };
+  const rules = { signatureEncoding: mainnetSignatureEncoding(height), multisigDummy: mainnetMultisigDummy(height) };
+  return { trace: verifySpend(tx, inputIndex, prevOut, { prevouts, ...rules }), ruling: { refused, kind: "mined", height } };
 }

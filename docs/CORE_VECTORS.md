@@ -10,9 +10,9 @@ files live in `engine/src/fixtures/core/` and were downloaded unchanged from
 | File | What it checks | Result |
 |---|---|---|
 | `sighash.json` | the legacy signature hash, on 500 random transactions | **500 match** |
-| `script_tests.json` | whole scripts, with flags: 1,284 vectors | 1,137 match, 147 skipped |
+| `script_tests.json` | whole scripts, with flags: 1,284 vectors | 1,140 match, 144 skipped |
 | `tx_valid.json` | whole transactions Core accepts: 122 | **122 match** |
-| `tx_invalid.json` | whole transactions Core rejects: 98 | 69 rejected as expected, 29 skipped |
+| `tx_invalid.json` | whole transactions Core rejects: 98 | 72 rejected as expected, 26 skipped |
 
 ## Flags, and why some vectors are skipped
 
@@ -20,8 +20,12 @@ Core's vectors carry *script verification flags*. Some are consensus rules, some
 optional "policy" rules that only the mempool enforces. This engine implements consensus,
 so each vector falls into one of these.
 
-One consensus rule can be switched: how a signature is encoded. A vector is run with the strict rule if `DERSIG`, `LOW_S`
-or `STRICTENC` is on, and with the lax one from before BIP66 if all are off, as Core does.
+Two consensus rules can be switched, and each vector sets them as Core would:
+
+- How a signature is encoded: the strict rule if `DERSIG`, `LOW_S` or `STRICTENC` is on, and the lax one from before BIP66
+  if all are off.
+- `CHECKMULTISIG`'s extra item: it must be empty if `NULLDUMMY` is on, and may be anything if it is off, as before SegWit
+  (ADR 0030).
 
 - **Run and must match.** Everything that does not need the cases below.
 - **Skipped: needs a rule switched off.** P2SH, SegWit, `CHECKLOCKTIMEVERIFY` and
@@ -32,9 +36,6 @@ or `STRICTENC` is on, and with the lax one from before BIP66 if all are off, as 
   on), and this engine accepted the script. A block could legally contain it; Core's mempool
   would refuse it. The skip is attributed per flag, so it cannot hide a failure caused by
   something else.
-- **Skipped: `NULLDUMMY`.** This one is **not** policy: since SegWit the extra item that `CHECKMULTISIG` takes must be
-  empty, and the engine does not check it (#32). It accounts for `script_tests` 1133, 1135 and 1326 and `tx_invalid` 53, 55
-  and 57.
 - **Skipped: structure rules (`BADTX`).** Transactions that fail Core's `CheckTransaction`
   (no inputs, duplicate inputs, negative outputs, ...). The engine has no such checks. The
   sandbox chain does (`validate` in `sim/src/chain.ts`), but these vectors run against the

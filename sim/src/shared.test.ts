@@ -59,6 +59,19 @@ describe("P2WSH multisig", () => {
     expect(chain.submitTransaction(p.tx).ok).toBe(true);
   });
 
+  it("refuses a witness whose extra item is not empty, as a node has since SegWit (NULLDUMMY)", () => {
+    const chain = fund(trio);
+    const p = pay(chain, trio);
+    const altered = structuredClone(p.tx);
+    altered.inputs[0]!.witness[0] = Uint8Array.of(1); // the signatures do not cover it, so they are still good
+    const verdict = chain.submitTransaction(altered);
+    expect(verdict).toMatchObject({ ok: false, code: "bad-script" });
+    if (verdict.ok) return;
+    expect(verdict.reason).toContain("extra item CHECKMULTISIG takes is not empty");
+    expect(verdict.reason).not.toContain("did not match");
+    expect(chain.submitTransaction(p.tx).ok).toBe(true);
+  });
+
   it("refuses a signer that is not part of it", () => {
     const chain = fund(trio);
     const dave = createWallet("dave");

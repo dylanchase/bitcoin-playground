@@ -1,6 +1,7 @@
 # ADR 0029: Old spends are checked with the signature encoding rule of their block
 
-- **Status:** accepted
+- **Status:** accepted; extended by ADR 0030 (the same lookup now also serves CHECKMULTISIG's extra item, which the engine
+  now enforces)
 - **Date:** 2027-01-01 (#7)
 
 ## Context

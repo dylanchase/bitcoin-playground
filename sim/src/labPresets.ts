@@ -70,6 +70,7 @@ export const PRESETS: LabPreset[] = [
       { id: "wrong-order", changes: { scriptSig: "OP_0 <carol.sig> <alice.sig>" }, expect: { valid: false, error: FALSE_RESULT } },
       { id: "same-twice", changes: { scriptSig: "OP_0 <alice.sig> <alice.sig>" }, expect: { valid: false, error: FALSE_RESULT } },
       { id: "no-dummy", changes: { scriptSig: "<alice.sig> <carol.sig>" }, expect: { valid: false, error: /underflow/ } },
+      { id: "wrong-dummy", changes: { scriptSig: "OP_1 <alice.sig> <carol.sig>" }, expect: { valid: false, error: /extra item/ } },
     ],
   },
   {
