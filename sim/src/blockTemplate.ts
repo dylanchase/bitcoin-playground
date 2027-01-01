@@ -12,14 +12,23 @@
  *   - Once some of a package's ancestors are in a block, they no longer count towards it: the rest is judged again.
  *   - A package that does not fit in the room left is skipped, and the miner keeps going with smaller ones. Its members
  *     may still go in on their own merits.
+ *   - A package that would use up the block's signature operations is skipped in the same way. See `COINBASE_RESERVED_SIGOPS`.
  *   - Ties go to the one that arrived first, then by id, so the same mempool always gives the same block.
  *
  * Bitcoin Core 31 groups connected transactions into clusters and orders each cluster in "chunks" instead. For a parent
  * and its children the two usually agree; they can differ when several children together would pay for one parent.
  */
+import { MAX_BLOCK_SIGOPS_COST } from "@playground/engine";
 
 /** Weight kept free in every block for the coinbase transaction. A block's payments get `blockMaxWeight` minus this. */
 export const COINBASE_RESERVED_WEIGHT = 8_000;
+
+/**
+ * Signature operation cost kept free in every block for the coinbase's outputs, as in Bitcoin Core. Also as in Core, a
+ * block's payments must stay below (not at) what is left. No wallet here pays a miner to a script that costs more than
+ * this; `mine()` with one that does could build a block the chain refuses.
+ */
+export const COINBASE_RESERVED_SIGOPS = 400;
 
 /** What the planner needs to know about a waiting transaction. `MempoolEntry` has all of it. */
 export interface Candidate {
@@ -28,6 +37,8 @@ export interface Candidate {
   fee: bigint | number;
   vsize: number;
   weight: number;
+  /** Signature operation cost. See `transactionSigopCost` in the engine. */
+  sigopCost: number;
   /** Waiting transactions it spends from. One that is not among the candidates (and not already placed) blocks it. */
   parents: readonly string[];
   /** When it arrived: the earlier one wins a tie. */
@@ -55,12 +66,13 @@ interface Package {
   fee: number;
   vsize: number;
   weight: number;
+  sigopCost: number;
   rate: number;
 }
 
 /**
- * Plans up to `blocks` blocks, each with room for `budget` weight units of transactions. Stops early once `stopAt` is
- * placed, or when nothing more can be placed.
+ * Plans up to `blocks` blocks, each with room for `budget` weight units of transactions, and within the limit on signature
+ * operations. Stops early once `stopAt` is placed, or when nothing more can be placed.
  */
 export function planBlocks(candidates: Iterable<Candidate>, budget: number, options: { blocks?: number; stopAt?: string } = {}): BlockPlan {
   const limit = options.blocks ?? 1;
@@ -99,13 +111,15 @@ export function planBlocks(candidates: Iterable<Candidate>, budget: number, opti
     let fee = 0;
     let vsize = 0;
     let weight = 0;
+    let sigopCost = 0;
     for (const m of members) {
       const c = byId.get(m)!;
       fee += Number(c.fee);
       vsize += c.vsize;
       weight += c.weight;
+      sigopCost += c.sigopCost;
     }
-    return { members, fee, vsize, weight, rate: fee / vsize };
+    return { members, fee, vsize, weight, sigopCost, rate: fee / vsize };
   };
 
   // The queue: best package rate first. A transaction's entry goes stale when one of its ancestors is placed; a fresh
@@ -135,14 +149,16 @@ export function planBlocks(candidates: Iterable<Candidate>, budget: number, opti
     const block: string[] = [];
     const skipped: { id: string; pkg: Package; version: number }[] = [];
     let used = 0;
+    let usedSigops = COINBASE_RESERVED_SIGOPS;
     while (heap.size > 0) {
       const item = heap.pop()!;
       if (placed.has(item.id) || version.get(item.id) !== item.version) continue;
-      if (used + item.pkg.weight > budget) {
+      if (used + item.pkg.weight > budget || usedSigops + item.pkg.sigopCost >= MAX_BLOCK_SIGOPS_COST) {
         skipped.push(item);
         continue;
       }
       used += item.pkg.weight;
+      usedSigops += item.pkg.sigopCost;
       const touched = new Set<string>();
       for (const m of item.pkg.members) {
         placed.set(m, { block: n, rate: item.pkg.rate });

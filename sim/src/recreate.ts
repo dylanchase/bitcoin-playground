@@ -17,6 +17,7 @@ import {
   concatBytes,
   hash160,
   parseScript,
+  transactionSigopCost,
   transactionSize,
   txid as txidOf,
   type PrevOutput,
@@ -600,14 +601,14 @@ export function cheapestBump(chain: SandboxChain, wallet: Wallet, payment: Payme
   // The replacement spends the same coins, so it waits for the same parents. The rate scan below prices it on its own size,
   // which assumes it has none: true of every scenario's lookalike, whose coins are confirmed. With a low-paying waiting
   // parent the scan finds nothing and the search below starts from the replacement rules' rate instead.
-  const fits = (weight: number, vsize: number, fee: number) =>
-    minedIn(chain, "replacement", blocks, without, { txid: "replacement", fee, vsize, weight, parents: entry.parents, time: Infinity }) !== null;
+  const fits = (weight: number, vsize: number, sigopCost: number, fee: number) =>
+    minedIn(chain, "replacement", blocks, without, { txid: "replacement", fee, vsize, weight, sigopCost, parents: entry.parents, time: Infinity }) !== null;
   // The answer is just above the rate of something already waiting (its own, or the package it goes in with), or the least
   // the replacement rules allow.
   const pool = [...chain.mempool.values()].filter((e) => !without.has(e.txid));
   const effective = projectMempool({ mempool: new Map(pool.map((e) => [e.txid, e])), blockMaxWeight: chain.blockMaxWeight }, blocks);
   const rates = [...new Set(pool.flatMap((e) => [e.feeRate, effective.get(e.txid)!.rate]))].sort((a, b) => a - b);
-  const target = rates.find((r) => fits(entry.weight, entry.vsize, (r + 1e-9) * entry.vsize)) ?? entry.feeRate;
+  const target = rates.find((r) => fits(entry.weight, entry.vsize, entry.sigopCost, (r + 1e-9) * entry.vsize)) ?? entry.feeRate;
   // A replacement pays back everything it pushes out: the payment and anything waiting that spends from it.
   const oldFees = [...without].reduce((n, t) => n + (chain.mempool.get(t)?.fee ?? 0n), 0n);
   const byRules = (Number(oldFees) + chain.minRelayFeeRate * entry.vsize) / entry.vsize;
@@ -625,7 +626,7 @@ export function cheapestBump(chain: SandboxChain, wallet: Wallet, payment: Payme
     }
     const size = transactionSize(bumped.tx);
     const rulesOk = bumped.feeRate > entry.feeRate && bumped.fee >= oldFees + BigInt(Math.ceil(chain.minRelayFeeRate * size.vsize - 1e-9));
-    if (rulesOk && fits(size.weight, size.vsize, Number(bumped.fee))) return { kind: "bump", rate, fee: bumped.fee, extra: bumped.fee - entry.fee, setByRules: byRules > target };
+    if (rulesOk && fits(size.weight, size.vsize, transactionSigopCost(bumped.tx, bumped.inputs), Number(bumped.fee))) return { kind: "bump", rate, fee: bumped.fee, extra: bumped.fee - entry.fee, setByRules: byRules > target };
   }
   return { kind: "impossible", reason: "No replacement up to 10 sat/vB more than the estimate was enough." };
 }

@@ -36,6 +36,7 @@ export {
   encodeScriptNum,
   opToAsm,
   parseScript,
+  parseScriptPrefix,
   pushData,
   rawPush,
   ScriptError,
@@ -59,6 +60,7 @@ export {
   segwitV0SignatureChecker,
   verifySpend,
 } from "./interpreter";
+export { countSigops, MAX_BLOCK_SIGOPS_COST, minimumSigopCost, transactionSigopCost } from "./sigops";
 export type { PrevOutput, ScriptStep, SignatureChecker, SpendPhase, SpendTrace } from "./interpreter";
 export {
   hasOpSuccess,
