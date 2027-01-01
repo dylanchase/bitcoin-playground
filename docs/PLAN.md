@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document: goals, status, what is next and what is undecided. Last updated with #7 (2027-01-01).
+A living document: goals, status, what is next and what is undecided. Last updated with #32 (2027-01-01).
 
 ## Goals
 
@@ -30,8 +30,8 @@ What a visitor can do is described in the [README](../README.md). What the engin
 differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts are in each PR, not here.
 
 **Known limits**
-- `OP_CHECKMULTISIG`'s extra item may be anything. Since SegWit the network requires it to be empty (#32).
-- Signatures are read by the rule of their block (ADR 0029). Every other rule is today's, whatever a spend's age.
+- Signatures and `OP_CHECKMULTISIG`'s extra item are judged by the rules of their block (ADRs 0029 and 0030). Every other
+  rule is today's, whatever a spend's age.
 - The Explore block check counts only the signature operations it can see without the coins being spent, and says so. The
   sandbox counts them all, but does not copy Core's other policies on them (ADR 0028).
 - Mempool and mining policy is simplified; the ADRs say where (0011, 0017, 0018, 0028).
@@ -40,10 +40,8 @@ differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts 
 ## What's next
 
 No feature is planned after M8; the next one needs an issue and probably a spec. Done since M8: one shared, gentle request
-queue for mempool.space (#28, ADR 0027), the block limit on signature operations (#30, ADR 0028), and signatures from
-before BIP66 (#7, ADR 0029). Open issues:
-
-- #32, require the empty extra item in `CHECKMULTISIG`. Agreed as the next fix to the protocol core.
+queue for mempool.space (#28, ADR 0027), the block limit on signature operations (#30, ADR 0028), signatures from before
+BIP66 (#7, ADR 0029), and the empty extra item in `CHECKMULTISIG` (#32, ADR 0030). Open issues:
 
 - #10, fill in the repository's About panel. It changes public settings, so it waits for the author's go-ahead.
 - #8 and #12 are ideas that need a decision first (below).
@@ -92,8 +90,8 @@ It does not check the signatures in the block.
 
 Core's own script, transaction and signature-hash vectors, run through the engine. This found and fixed five gaps.
 
-- **Done when:** the supported subset passes, and unsupported cases are listed. *Met:* of 2,004 vectors, 1,828 give the
-  expected result and 176 are skipped. [CORE_VECTORS.md](CORE_VECTORS.md) explains each group.
+- **Done when:** the supported subset passes, and unsupported cases are listed. *Met:* of 2,004 vectors, 1,834 give the
+  expected result and 170 are skipped. [CORE_VECTORS.md](CORE_VECTORS.md) explains each group.
 
 ### M4. Sandbox chain
 

@@ -60,10 +60,12 @@ export {
   segwitV0SignatureChecker,
   verifySpend,
 } from "./interpreter";
+export { mainnetMultisigDummy, SEGWIT_HEIGHT } from "./multisigDummy";
+export type { MultisigDummy } from "./multisigDummy";
 export { BIP66_HEIGHT, isStrictSignatureEncoding, mainnetSignatureEncoding, parseSignatureLax } from "./signatureEncoding";
 export type { SignatureEncoding } from "./signatureEncoding";
 export { countSigops, MAX_BLOCK_SIGOPS_COST, minimumSigopCost, transactionSigopCost } from "./sigops";
-export type { PrevOutput, ScriptStep, SignatureChecker, SpendPhase, SpendTrace } from "./interpreter";
+export type { PrevOutput, ScriptRules, ScriptStep, SignatureChecker, SpendPhase, SpendTrace } from "./interpreter";
 export {
   hasOpSuccess,
   schnorrVerify,

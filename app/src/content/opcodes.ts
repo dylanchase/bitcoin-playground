@@ -66,7 +66,7 @@ const DESCRIPTIONS: Record<string, string> = {
   OP_CHECKSIG: "Takes a public key and a signature off the stack and checks that the signature is valid for this transaction and that key. Pushes true if so, false if not.",
   OP_CHECKSIGVERIFY: "Like OP_CHECKSIG, but fails the script immediately if the signature is not valid.",
   OP_CHECKSIGADD: "Taproot's replacement for multisig. Takes a public key, a number and a signature off the stack, and pushes the number plus one if the signature is valid (or the same number if the signature is empty). A 2-of-3 is three of these in a row followed by a check that the total is 2.",
-  OP_CHECKMULTISIG: "Takes N public keys and M signatures off the stack (plus one extra unused item, because of an old bug) and checks that M of the keys signed, in order. Pushes true or false.",
+  OP_CHECKMULTISIG: "Takes N public keys and M signatures off the stack (plus one extra item, which it does not use but which must be empty, because of an old bug) and checks that M of the keys signed, in order. Pushes true or false.",
   OP_CHECKMULTISIGVERIFY: "Like OP_CHECKMULTISIG, but fails the script immediately if the signatures are not enough.",
 
   OP_CHECKLOCKTIMEVERIFY: "Fails the script unless the transaction's locktime is at least the number on the stack. Used to lock coins until a certain time or block.",

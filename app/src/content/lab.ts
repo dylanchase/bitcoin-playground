@@ -33,12 +33,13 @@ export const PRESET_TEXT: Record<string, { title: string; blurb: string; tweaks:
   multisig: {
     title: "2-of-3 multisig",
     blurb:
-      "Three public keys are listed and any two matching signatures unlock it. Signatures must appear in the same order as the keys. The leading OP_0 is a quirk: a historical bug makes CHECKMULTISIG pop one extra item, so a dummy is needed.",
+      "Three public keys are listed and any two matching signatures unlock it. Signatures must appear in the same order as the keys. The leading OP_0 is a quirk: a historical bug makes CHECKMULTISIG pop one extra item, so a dummy is needed. Since SegWit (block 481,824, in 2017) it has to be empty, which is what OP_0 pushes.",
     tweaks: {
       "too-few": "Only one signature",
       "wrong-order": "Carol's signature before Alice's",
       "same-twice": "Alice signs twice",
       "no-dummy": "Leave out the dummy OP_0",
+      "wrong-dummy": "Use OP_1 as the dummy",
     },
   },
   "either-or": {

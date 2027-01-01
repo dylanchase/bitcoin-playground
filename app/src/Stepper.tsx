@@ -8,13 +8,13 @@ import { TaprootCard } from "./TaprootCard";
 export function Stepper({
   trace,
   header,
-  note,
+  extraNotes = [],
   cantTell,
 }: {
   trace: SpendTrace;
   header?: ReactNode;
-  /** One more thing to say under the verdict. */
-  note?: string;
+  /** More to say under the verdict, after the trace's own notes. */
+  extraNotes?: string[];
   /** Said in place of the verdict, when the page cannot know whether the trace's answer is the right one. */
   cantTell?: string;
 }) {
@@ -63,10 +63,9 @@ export function Stepper({
         ) : (
           <>✗ Not valid: {trace.error}</>
         )}
-        {trace.notes.map((n) => (
+        {[...trace.notes, ...extraNotes].map((n) => (
           <div key={n}>{n}</div>
         ))}
-        {note && <div>{note}</div>}
       </div>
 
       {lastPos === 0 ? (

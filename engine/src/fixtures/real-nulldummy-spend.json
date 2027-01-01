@@ -1,0 +1,20 @@
+{
+  "source": "mempool.space testnet3: GET /testnet/api/tx/:txid and /testnet/api/tx/:txid/hex, unchanged values. A TESTNET spend: no mainnet one with a non-empty extra item was found. Named in Bitcoin Core's pull request #3843.",
+  "taken": "2027-01-01",
+  "spends": [
+    {
+      "kind": "testnet3, block 180,683: P2SH of CHECKMULTISIG NOT, extra item OP_1",
+      "txid": "013b1d2d37f77ec0b6861b396d594ace1d6bbff97d1cc64e401c396e89ba0462",
+      "height": 180683,
+      "txHex": "01000000011fced7caaa617685fcdc32d0992e8532887eb8bf597eeae42a7abcfd412c02390000000008515151515102ae91ffffffff01c0526f1400000000232103bb52138972c48a132fc1f637858c5189607dd0f7fe40c4f20f6ad65f2d389ba4ac00000000",
+      "inputs": [
+        {
+          "prevScriptPubKey": "a91438430c4d1c214bf11d2c0c3dea8e5e9a5d11aab087",
+          "prevValue": 342840000,
+          "prevType": "p2sh"
+        }
+      ],
+      "fee": 0
+    }
+  ]
+}
