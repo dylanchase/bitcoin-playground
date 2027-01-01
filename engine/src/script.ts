@@ -30,6 +30,17 @@ export interface ScriptOp {
 
 /** Splits a script into instructions. Throws on a push that runs past the end. */
 export function parseScript(script: Uint8Array): ScriptOp[] {
+  const { ops, error } = parseScriptPrefix(script);
+  if (error) throw error;
+  return ops;
+}
+
+/**
+ * Like `parseScript`, but never throws: gives every instruction before the first push that runs past the end of the
+ * script, and that push's error, or null if the whole script could be read. For rules that count what is there, such
+ * as the signature operation limit, and for scripts that may be arbitrary bytes, such as a coinbase's.
+ */
+export function parseScriptPrefix(script: Uint8Array): { ops: ScriptOp[]; error: ScriptError | null } {
   const ops: ScriptOp[] = [];
   let pos = 0;
   while (pos < script.length) {
@@ -39,30 +50,25 @@ export function parseScript(script: Uint8Array): ScriptOp[] {
 
     if (code >= 0x01 && code <= 0x4b) {
       dataLength = code;
-    } else if (code === OP.OP_PUSHDATA1) {
-      dataLength = readLength(script, pos, 1);
-      pos += 1;
-    } else if (code === OP.OP_PUSHDATA2) {
-      dataLength = readLength(script, pos, 2);
-      pos += 2;
-    } else if (code === OP.OP_PUSHDATA4) {
-      dataLength = readLength(script, pos, 4);
-      pos += 4;
+    } else if (code >= OP.OP_PUSHDATA1 && code <= OP.OP_PUSHDATA4) {
+      const width = code === OP.OP_PUSHDATA1 ? 1 : code === OP.OP_PUSHDATA2 ? 2 : 4;
+      if (pos + width > script.length) return { ops, error: new ScriptError("push length runs past end of script") };
+      dataLength = readLength(script, pos, width);
+      pos += width;
     }
 
     if (dataLength < 0) {
       ops.push({ code, offset, size: 1 });
       continue;
     }
-    if (pos + dataLength > script.length) throw new ScriptError("push runs past end of script");
+    if (pos + dataLength > script.length) return { ops, error: new ScriptError("push runs past end of script") };
     ops.push({ code, data: script.slice(pos, pos + dataLength), offset, size: pos + dataLength - offset });
     pos += dataLength;
   }
-  return ops;
+  return { ops, error: null };
 }
 
 function readLength(script: Uint8Array, pos: number, width: number): number {
-  if (pos + width > script.length) throw new ScriptError("push length runs past end of script");
   let n = 0;
   for (let i = width - 1; i >= 0; i--) n = n * 256 + script[pos + i]!;
   return n;

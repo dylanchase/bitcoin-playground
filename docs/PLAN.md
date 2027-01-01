@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document: goals, status, what is next and what is undecided. Last updated with #28 (2026-12-31).
+A living document: goals, status, what is next and what is undecided. Last updated with #30 (2027-01-01).
 
 ## Goals
 
@@ -31,14 +31,15 @@ differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts 
 
 **Known limits**
 - Signatures from before BIP66 (2015) that use loose DER encoding are rejected (#7).
-- Neither the engine nor the sandbox counts signature operations, so the per-block limit is not enforced.
-- Mempool and mining policy is simplified; the ADRs say where (0011, 0017, 0018).
+- The Explore block check counts only the signature operations it can see without the coins being spent, and says so. The
+  sandbox counts them all, but does not copy Core's other policies on them (ADR 0028).
+- Mempool and mining policy is simplified; the ADRs say where (0011, 0017, 0018, 0028).
 - There is no connection to a real `bitcoind`, on purpose (ADR 0001).
 
 ## What's next
 
 No feature is planned after M8; the next one needs an issue and probably a spec. Done since M8: one shared, gentle request
-queue for mempool.space (#28, ADR 0027). Open issues:
+queue for mempool.space (#28, ADR 0027), and the block limit on signature operations (#30, ADR 0028). Open issues:
 
 - #10, fill in the repository's About panel. It changes public settings, so it waits for the author's go-ahead.
 - #7, #8 and #12 are ideas that need a decision first (below).

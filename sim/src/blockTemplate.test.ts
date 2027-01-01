@@ -5,7 +5,7 @@ import { planBlocks, projectMempool, type Candidate } from "./blockTemplate";
 // arrival times, and these shapes (a parent with two children, a diamond, a package too big for the block) are easier to
 // see as plain numbers. The chain tests (chain.test.ts, "child pays for parent") run the same rules on real sandbox
 // transactions.
-const tx = (txid: string, fee: number, vsize: number, parents: string[] = [], time = 0): Candidate => ({ txid, fee: BigInt(fee), vsize, weight: vsize * 4, parents, time });
+const tx = (txid: string, fee: number, vsize: number, parents: string[] = [], time = 0): Candidate => ({ txid, fee: BigInt(fee), vsize, weight: vsize * 4, sigopCost: 4, parents, time });
 
 describe("planBlocks: ordinary transactions (no waiting parents)", () => {
   it("orders by fee rate, then arrival, then id, exactly as before package selection", () => {

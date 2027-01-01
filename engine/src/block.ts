@@ -15,6 +15,7 @@ import { bytesToHex, concatBytes, hexToBytes, reverseBytes } from "./bytes";
 import { hashToDisplayHex, sha256d } from "./hash";
 import { ByteReader, ByteWriter, type Span } from "./reader";
 import { decodeScriptNum, parseScript } from "./script";
+import { MAX_BLOCK_SIGOPS_COST, minimumSigopCost } from "./sigops";
 import {
   isCoinbase,
   readTransaction,
@@ -415,6 +416,11 @@ export interface BlockAnalysis {
   /** Fees paid by every transaction in the block, deduced as (what the coinbase claims) minus (subsidy). */
   impliedFees: bigint | null;
   coinbaseHeight: number | null;
+  /**
+   * The signature operation cost that can be counted from the block alone (see `minimumSigopCost`). The full cost also
+   * needs the outputs being spent, and can only be higher.
+   */
+  minSigopCost: number;
   witnessCommitment: { present: boolean; expected: string | null; actual: string | null; ok: boolean };
   /** A plain list of what was checked and how it came out. */
   checks: BlockCheck[];
@@ -427,7 +433,8 @@ const sats = (n: bigint) => `${n.toLocaleString("en-US")} sat`;
 /**
  * Everything a node can check about a block without knowing the chain's history: that the
  * transactions hash to the merkle root, that the header's hash meets its target, that the coinbase is
- * where it should be, and that the SegWit witness commitment is right.
+ * where it should be, that the SegWit witness commitment is right, and that the signature operations it can count are
+ * within the limit. That count is a minimum: the rest needs the outputs being spent.
  *
  * It does NOT check that each transaction's signatures are valid or that its inputs exist and are unspent
  * (that needs the UTXO set), nor that `bits` is the right difficulty for this point in the chain
@@ -527,6 +534,18 @@ export function analyzeBlock(block: Block, height?: number, options: { powLimitB
     });
   }
 
+  // 6. signature operations: the part that needs no coins, as in Bitcoin Core's CheckBlock
+  const minSigopCost = transactions.reduce((n, t) => n + minimumSigopCost(t), 0);
+  const count = (n: number) => n.toLocaleString("en-US");
+  checks.push({
+    name: "Signature operations",
+    ok: minSigopCost <= MAX_BLOCK_SIGOPS_COST,
+    detail:
+      minSigopCost <= MAX_BLOCK_SIGOPS_COST
+        ? `Bitcoin limits how much signature checking a block may ask for. This one's input and output scripts use at least ${count(minSigopCost)} of the ${count(MAX_BLOCK_SIGOPS_COST)} allowed. Spending P2SH and SegWit coins can add more, which is not counted here because it needs the coins being spent.`
+        : `The block's input and output scripts alone ask for at least ${count(minSigopCost)} in signature checks, over the ${count(MAX_BLOCK_SIGOPS_COST)} a block may have.`,
+  });
+
   const sizes = transactions.map(transactionSize);
   const countBytes = transactions.length < 253 ? 1 : transactions.length < 65_536 ? 3 : 5;
   const weight = sizes.reduce((n, s) => n + s.weight, 0) + (HEADER_SIZE + countBytes) * 4;
@@ -546,6 +565,7 @@ export function analyzeBlock(block: Block, height?: number, options: { powLimitB
     subsidy,
     impliedFees,
     coinbaseHeight: claimedHeight,
+    minSigopCost,
     witnessCommitment: { present: commitment !== null, expected, actual: commitment, ok: witnessOk },
     checks,
     valid: checks.every((c) => c.ok),

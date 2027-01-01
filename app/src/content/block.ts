@@ -35,6 +35,10 @@ export const BLOCK_GLOSSARY: { term: string; text: string }[] = [
     text: "The first transaction in every block. The miner writes it themselves: it creates the block's new coins (the subsidy) and collects all the fees. It spends no earlier output.",
   },
   {
+    term: "Signature operations",
+    text: "Checking a signature is slow work, so Bitcoin limits how much of it one block can ask for, separately from the block's size. Each signature check written in a script has a cost, and a block's total may be at most 80,000. Nodes refuse a block that goes over.",
+  },
+  {
     term: "Subsidy and halving",
     text: "The new coins a miner may create. It started at 50 bitcoin and halves every 210,000 blocks (about four years). Fees are paid on top of it.",
   },
@@ -107,6 +111,6 @@ export const STALE_TEXT = {
     "It has 0 confirmations: it is not part of the chain the node follows. Its transactions count only if the winning chain has them too.",
   checkedFull: "This node checked it in full while it was on the chain, including every transaction against the coins it spent.",
   checkedHeader:
-    "This node only checked what needs no coins: its proof of work, merkle root, structure and size. It never checked the transactions against the coins they spend, because it never switched to this branch.",
+    "This node only checked what needs no coins: its proof of work, merkle root, structure and size, and the part of its signature operations that shows without them. It never checked the transactions against the coins they spend, because it never switched to this branch.",
   detailHeight: "(stale: it lost the race for this height)",
 };

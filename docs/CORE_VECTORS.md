@@ -73,3 +73,20 @@ on 2026-12-27).
 - **Core's `script_assets_test` data**, a large generated corpus of Taproot scripts. The BIP340
   and BIP341 published vectors do run (`taproot.test.ts`), as do real mainnet Taproot spends
   (`taprootSpends.test.ts`). Whether to add it is undecided (#8).
+
+## Cases ported by hand: signature operations
+
+Core's tests for the block limit on signature operations are code, not data files, so they were ported by hand from the
+`v30.0` tag on 2027-01-01 (#30, ADR 0028). Each test names the case it follows.
+
+| Core's file | Ours | What is ported |
+|---|---|---|
+| `src/test/sigopcount_tests.cpp` | `engine/src/sigops.test.ts` | every count and cost, except the two with SegWit switched off |
+| `src/test/script_p2sh_tests.cpp` | same | the P2SH counts of 22, 16 and 20 |
+| `test/functional/feature_block.py` | `sim/src/sigops.test.ts` | blocks b15, b16, b31 to b36, b39 to b41 and b73 to b76 |
+| `test/functional/p2p_segwit.py` | same | `test_witness_sigops` |
+| `src/test/miner_tests.cpp` | same | the miner staying within the limit |
+
+Differences: fixed keys instead of random ones; the P2SH blocks keep Core's counts but put the operations in a branch that
+does not run, because checking 20,000 signatures would take about 50 s here; and the miner's 1,001 linked transactions are
+in chains of 64, the sandbox's limit.

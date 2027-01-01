@@ -697,11 +697,11 @@ export function parseWitnessProgram(script: Uint8Array): WitnessProgram | null {
   return { version, program: script.slice(2) };
 }
 
-function isP2SH(script: Uint8Array): boolean {
+export function isP2SH(script: Uint8Array): boolean {
   return script.length === 23 && script[0] === OP.OP_HASH160 && script[1] === 0x14 && script[22] === OP.OP_EQUAL;
 }
 
-function isPushOnly(script: Uint8Array): boolean {
+export function isPushOnly(script: Uint8Array): boolean {
   try {
     return parseScript(script).every((op) => op.code <= OP.OP_16);
   } catch {

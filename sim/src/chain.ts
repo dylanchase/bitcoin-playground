@@ -23,7 +23,9 @@ import {
   hashAsNumber,
   hexToBytes,
   isCoinbase,
+  MAX_BLOCK_SIGOPS_COST,
   merkleRoot,
+  minimumSigopCost,
   parseBlock,
   parseTransaction,
   REGTEST_BITS,
@@ -31,6 +33,7 @@ import {
   serializeBlock,
   serializeTransaction,
   sha256d,
+  transactionSigopCost,
   transactionSize,
   txid as txidOf,
   verifySpend,
@@ -61,6 +64,8 @@ export interface MempoolEntry {
   fee: bigint;
   vsize: number;
   weight: number;
+  /** Signature operation cost: how much of a block's 80,000 it uses. */
+  sigopCost: number;
   /** Satoshis per virtual byte. */
   feeRate: number;
   /** Unix seconds when it arrived. */
@@ -84,7 +89,7 @@ export interface SandboxBlock {
   /**
    * How much of it this node has checked. `full`: it has been on the chain, so every transaction was checked against the
    * coins. `header`: a side block the node never switched to, so only the checks that need no coins were made (proof of
-   * work, merkle root, structure, size).
+   * work, merkle root, structure, size, and the signature operations that can be counted without them).
    */
   checked: "full" | "header";
 }
@@ -120,6 +125,7 @@ export type RejectCode =
   | "fee-too-low"
   | "replacement-fee-too-low"
   | "too-big"
+  | "too-many-sigops"
   | "too-large-cluster"
   | "bad-block";
 
@@ -181,6 +187,12 @@ export const MAX_MONEY = 2_100_000_000_000_000n;
 /** The default minimum relay fee: a node will not relay a transaction paying less than this many satoshis per virtual byte. See `ChainOptions.minRelayFeeRate`. */
 export const MIN_RELAY_FEE_RATE = 1;
 const MAX_STANDARD_TX_WEIGHT = 400_000;
+/**
+ * The most signature operation cost a node will relay in one transaction (policy): a fifth of what a block may have, so
+ * that one payment cannot use up a block. Bitcoin Core's `MAX_STANDARD_TX_SIGOPS_COST`. Simplified: Core also counts a
+ * transaction as at least 5 virtual bytes per unit of cost when it works out its fee rate; this sandbox does not.
+ */
+export const MAX_STANDARD_TX_SIGOPS_COST = MAX_BLOCK_SIGOPS_COST / 5;
 /**
  * The most waiting transactions one group of linked ones (a "cluster": parents, children, their parents and children, and
  * so on) may hold. Bitcoin Core's default since version 31 (2026), which replaced the older limits of 25 ancestors and 25
@@ -407,12 +419,15 @@ export class SandboxChain {
     const coins = (k: string): Utxo | undefined => this.getCoin(k.slice(0, 64), Number(k.slice(65)), evict);
     const checked = this.validate(tx, coins, this.nextHeight, this.medianTimePast());
     if (!checked.ok) return checked;
-    const { fee } = checked;
+    const { fee, sigopCost } = checked;
 
     // Policy: stricter than consensus.
     const size = transactionSize(tx);
     if (size.weight > MAX_STANDARD_TX_WEIGHT) {
       return { ok: false, code: "too-big", reason: `The transaction weighs ${size.weight.toLocaleString("en-US")} units, over the ${MAX_STANDARD_TX_WEIGHT.toLocaleString("en-US")} nodes will relay.` };
+    }
+    if (sigopCost > MAX_STANDARD_TX_SIGOPS_COST) {
+      return { ok: false, code: "too-many-sigops", reason: `The transaction asks for too much signature checking: it costs ${sigopCost.toLocaleString("en-US")}, over the ${MAX_STANDARD_TX_SIGOPS_COST.toLocaleString("en-US")} nodes will relay. A whole block may have ${MAX_BLOCK_SIGOPS_COST.toLocaleString("en-US")}.` };
     }
     if (tx.version < 1 || tx.version > 2) {
       return { ok: false, code: "non-standard", reason: `Nodes only relay transaction versions 1 and 2, not ${tx.version}.` };
@@ -457,7 +472,7 @@ export class SandboxChain {
     }
 
     const parents = [...new Set(tx.inputs.map((i) => i.prevTxid).filter((p) => this.mempool.has(p)))];
-    this.mempool.set(id, { tx, txid: id, fee, vsize: size.vsize, weight: size.weight, feeRate, time: this.now(), parents });
+    this.mempool.set(id, { tx, txid: id, fee, vsize: size.vsize, weight: size.weight, sigopCost, feeRate, time: this.now(), parents });
     this.txs.set(id, { tx, height: null });
     this.changed();
     return { ok: true, txid: id, fee, feeRate, replaced: [...evict] };
@@ -495,7 +510,7 @@ export class SandboxChain {
     coinOf: (key: string) => Utxo | undefined,
     height: number,
     medianTime: number,
-  ): { ok: true; fee: bigint } | { ok: false; code: RejectCode; reason: string } {
+  ): { ok: true; fee: bigint; sigopCost: number } | { ok: false; code: RejectCode; reason: string } {
     const fail = (code: RejectCode, reason: string) => ({ ok: false as const, code, reason });
     if (tx.inputs.length === 0) return fail("bad-structure", "A transaction needs at least one input.");
     if (tx.outputs.length === 0) return fail("bad-structure", "A transaction needs at least one output.");
@@ -559,7 +574,7 @@ export class SandboxChain {
         return fail("bad-script", `Input ${i} is not allowed to spend that coin: ${explainScriptError(result.error)}`);
       }
     }
-    return { ok: true, fee: totalIn - totalOut };
+    return { ok: true, fee: totalIn - totalOut, sigopCost: transactionSigopCost(tx, prevouts) };
   }
 
   // ---------------------------------------------------------------------------- mining
@@ -587,7 +602,8 @@ export class SandboxChain {
 
   /**
    * Picks transactions for the next block: the best package rate first (a transaction with its waiting ancestors, so a
-   * child can pay for its parent), whole packages only, parents before children. See `blockTemplate.ts`.
+   * child can pay for its parent), whole packages only, parents before children, within the limits on weight and on
+   * signature operations. See `blockTemplate.ts`.
    */
   selectTransactions(maxWeight: number = this.blockMaxWeight): Transaction[] {
     const budget = Math.min(maxWeight, MAX_BLOCK_WEIGHT) - COINBASE_RESERVED_WEIGHT;
@@ -861,6 +877,8 @@ export class SandboxChain {
     // Replay the block's transactions on a copy of the coin set: a transaction may spend one made earlier in the same block.
     const view = new Map(this.utxos);
     let fees = 0n;
+    // `analyzeBlock` counted the signature operations that need no coins. Here the coins are known, so count them all.
+    let sigopCost = minimumSigopCost(transactions[0]!);
     const ids = new Set<string>();
     for (const [n, tx] of transactions.slice(1).entries()) {
       const id = txidOf(tx);
@@ -869,6 +887,10 @@ export class SandboxChain {
       const result = this.validate(tx, (k) => view.get(k), height, this.medianTimePast());
       if (!result.ok) return reject(`Transaction ${n + 1} (${short(id)}) is invalid: ${result.reason}`);
       fees += result.fee;
+      sigopCost += result.sigopCost;
+      if (sigopCost > MAX_BLOCK_SIGOPS_COST) {
+        return reject(`The block asks for too much signature checking: by transaction ${n + 1} (${short(id)}) the cost has reached ${sigopCost.toLocaleString("en-US")}, over the ${MAX_BLOCK_SIGOPS_COST.toLocaleString("en-US")} a block may have.`);
+      }
       for (const input of tx.inputs) view.delete(key(input.prevTxid, input.vout));
       addOutputs(view, tx, id, height, false);
     }
