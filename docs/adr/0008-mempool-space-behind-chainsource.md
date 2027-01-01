@@ -1,7 +1,7 @@
 # ADR 0008: Live data from the public mempool.space API, behind `ChainSource`
 
 - **Status:** accepted
-- **Date:** 2026-12-12 (recorded as an ADR 2026-12-25, from docs/PLAN.md decision 7); amended by ADR 0001 and ADR 0023
+- **Date:** 2026-12-12 (recorded as an ADR 2026-12-25, from docs/PLAN.md decision 7); amended by ADR 0001, ADR 0023 and ADR 0027 (one shared request queue)
 
 ## Context
 The Explore pages need real chain data, and the site has no backend or node of its own.

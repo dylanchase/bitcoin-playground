@@ -31,6 +31,15 @@ export interface StaleBlock {
   checked: "full" | "header";
 }
 
+/** A block for listing: its header and counts, without its transactions. */
+export interface RecentBlock {
+  height: number;
+  hash: string;
+  /** The 80-byte header, as hex. It may have been put together from separate fields, so check that it hashes to `hash`. */
+  headerHex: string;
+  stats: BlockStats;
+}
+
 export interface ChainSource {
   getTipHeight(): Promise<number>;
   getBlockHash(height: number): Promise<string>;
@@ -48,4 +57,14 @@ export interface ChainSource {
    * such list. A real node could answer it (Bitcoin Core's getchaintips lists the tips of side branches).
    */
   getStaleBlocks?(): Promise<StaleBlock[]>;
+  /**
+   * The newest blocks, newest first, in one request. Optional: for a source where each request costs something.
+   * mempool.space has it (10 blocks); the sandbox answers from memory and does not need it.
+   */
+  getRecentBlocks?(): Promise<RecentBlock[]>;
+  /**
+   * The same source, whose requests are dropped when the signal is aborted: for a page the visitor may leave. Optional:
+   * the sandbox answers at once, so it has nothing to drop.
+   */
+  withSignal?(signal: AbortSignal): ChainSource;
 }

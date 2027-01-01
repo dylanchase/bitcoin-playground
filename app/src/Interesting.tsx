@@ -10,6 +10,7 @@ import {
   lookUpOldCoins,
   scanRecentBlocks,
   summarizeReplacement,
+  RateLimitedError,
   type AgeLookup,
   type FeeLookup,
   type HighFee,
@@ -45,7 +46,9 @@ import {
   WAITING_FOR_FEES,
   type CategoryText,
 } from "./content/interesting";
+import { apiWaitedNote } from "./content/api";
 import { formatTime, shortHex, timeAgo } from "./format";
+import { api } from "./source";
 
 /** How many entries a category shows before "Show all". */
 const LIST_LIMIT = 10;
@@ -86,10 +89,12 @@ const update = (gen: number, change: Partial<Run>) => {
 const scanCache = createScanCache();
 const feeCache = new Map<string, HighFee[]>();
 const heightCache = new Map<string, number | null>();
-const api = createMempoolSpaceInteresting({
-  onBackoff: (seconds) => {
-    if (run) publish({ ...run, notes: [...run.notes, `The API asked us to slow down, so we waited ${seconds} seconds before asking again.`] });
-  },
+/** The scan gives way to the pages: it keeps running after you leave this one, and downloads whole blocks. */
+const scanApi = createMempoolSpaceInteresting(api.with({ priority: "background" }));
+// A pause holds up the scan whichever page caused it, so note each one while it runs.
+api.subscribe(() => {
+  const wait = api.getWait();
+  if (wait && run?.running) publish({ ...run, notes: [...run.notes, apiWaitedNote(wait.seconds)] });
 });
 
 async function start(count: number) {
@@ -97,15 +102,16 @@ async function start(count: number) {
   publish({ count, running: true, phase: "Loading recent replacements…", scans: [], fees: null, ages: null, replacements: null, replacementsError: "", error: "", budgetUsed: 0, notes: [], finishedAt: null });
   // One request at a time, in this order: replacements, blocks, then the budgeted lookups.
   try {
-    const trees = await api.getReplacements();
+    const trees = await scanApi.getReplacements();
     update(gen, { replacements: trees.map(summarizeReplacement) });
   } catch (e) {
     update(gen, { replacementsError: message(e) });
+    if (e instanceof RateLimitedError) return update(gen, { running: false, phase: "", error: message(e), finishedAt: Date.now() });
   }
   try {
     update(gen, { phase: `Downloading the newest block (1 of ${count})…` });
     const scans: BlockScan[] = [];
-    await scanRecentBlocks(api, {
+    await scanRecentBlocks(scanApi, {
       count,
       cache: scanCache,
       cancelled: () => gen !== generation,
@@ -116,9 +122,9 @@ async function start(count: number) {
     });
     if (gen !== generation) return;
     const budget = createBudget(LOOKUP_BUDGET);
-    const fees = await lookUpHighFees(api, scans, budget, feeCache);
+    const fees = await lookUpHighFees(scanApi, scans, budget, feeCache);
     update(gen, { fees, budgetUsed: budget.used, phase: "Looking up how old the big movers' coins are…" });
-    const ages = await lookUpOldCoins(api, scans, budget, heightCache);
+    const ages = await lookUpOldCoins(scanApi, scans, budget, heightCache);
     update(gen, { ages, budgetUsed: budget.used, running: false, phase: "", finishedAt: Date.now() });
   } catch (e) {
     update(gen, { running: false, phase: "", error: message(e), finishedAt: Date.now() });

@@ -1,4 +1,5 @@
 import { type FeeHistogram, type MempoolSummary, type QueuePosition, feeLevels, queuePosition } from "./feeMarket";
+import { orNull, RateLimitedError } from "./apiClient";
 import { type MempoolCache, createMempoolCache } from "./mempoolCache";
 
 /** What the watcher needs from a source of live network data. mempool.space implements it (see mempoolSpaceFeeMarket.ts). */
@@ -21,6 +22,20 @@ export interface CpfpInfo {
   /** Unconfirmed transactions it spends from, and that spend from it. */
   ancestors: number;
   descendants: number;
+}
+
+/** A payment's unconfirmed parents and children. null: the network knows of none. "failed": it could not be asked. */
+export type Relatives = { ancestors: number; descendants: number } | null | "failed";
+
+/** A payment's relatives and the rate they give it. A failed lookup is reported, not hidden; being rate limited throws. */
+export async function lookUpRelatives(source: FeeMarketSource, txid: string): Promise<{ effectiveRate: number | null; relatives: Relatives }> {
+  try {
+    const cpfp = await source.getCpfp(txid);
+    return { effectiveRate: cpfp?.effectiveRate ?? null, relatives: cpfp && { ancestors: cpfp.ancestors, descendants: cpfp.descendants } };
+  } catch (e) {
+    if (e instanceof RateLimitedError) throw e;
+    return { effectiveRate: null, relatives: "failed" };
+  }
 }
 
 export interface TxInfo {
@@ -46,7 +61,7 @@ export type WatchState =
       /** The rate that counts, with unconfirmed parents and children taken into account. */
       effectiveRate: number;
       /** How many unconfirmed parents and children it has, or null if that could not be found out. */
-      relatives: { ancestors: number; descendants: number } | null;
+      relatives: Relatives;
       position: QueuePosition;
       /** The lowest fee rate that would put a payment in the next block right now. */
       nextBlockRate: number;
@@ -74,13 +89,9 @@ export async function observeTransaction(txid: string, deps: Observe): Promise<W
   const { source, now } = deps;
   const info = await source.getTransaction(txid);
   if (info === null) {
-    let replacedBy: string | null = null;
-    try {
-      const r = await source.getReplacement(txid);
-      replacedBy = r && r !== txid ? r : null;
-    } catch {
-      // Not knowing the replacement is not worth failing for; the main message stands.
-    }
+    // Not knowing the replacement is not worth failing for; the main message stands.
+    const r = await orNull(source.getReplacement(txid));
+    const replacedBy = r && r !== txid ? r : null;
     return { kind: "missing", replacedBy, updatedAt: now() };
   }
   if (info.status.confirmed) {
@@ -89,10 +100,10 @@ export async function observeTransaction(txid: string, deps: Observe): Promise<W
     return { kind: "confirmed", info, height, hash, time, confirmations: Math.max(1, tip - height + 1), updatedAt: now() };
   }
   const feeRate = info.fee / info.vsize;
-  const [cpfp, histogram] = await Promise.all([source.getCpfp(txid).catch(() => null), deps.histogram()]);
-  const effectiveRate = cpfp?.effectiveRate ?? feeRate;
-  const relatives = cpfp ? { ancestors: cpfp.ancestors, descendants: cpfp.descendants } : null;
-  const firstSeen = deps.previous?.kind === "pending" ? deps.previous.firstSeen : await source.getFirstSeen(txid).catch(() => null);
+  const [cpfp, histogram] = await Promise.all([lookUpRelatives(source, txid), deps.histogram()]);
+  const effectiveRate = cpfp.effectiveRate ?? feeRate;
+  const { relatives } = cpfp;
+  const firstSeen = deps.previous?.kind === "pending" ? deps.previous.firstSeen : await orNull(source.getFirstSeen(txid));
   return { kind: "pending", info, feeRate, effectiveRate, relatives, position: queuePosition(histogram, effectiveRate), nextBlockRate: feeLevels(histogram, [1])[0]!.rate, firstSeen, updatedAt: now() };
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { checkBlockDifficulty, fetchAndCheckBlock, type LoadedBlock, type StaleSummary } from "@playground/data";
+import { checkBlockDifficulty, fetchAndCheckBlock, forPage, type LoadedBlock, type StaleSummary } from "@playground/data";
 import {
   bytesToHex,
   checkProofOfWork,
@@ -17,6 +17,7 @@ import { formatBig, formatBtc, formatBytes, formatPower, formatTime, shortHex, t
 import { HashDisplay } from "./HashDisplay";
 import { MerklePanel } from "./MerklePanel";
 import type { ChainSource } from "@playground/data";
+import { useLatestSignal } from "./useLatestSignal";
 import type { ViewMode } from "./ViewToggle";
 
 export interface BlockTarget {
@@ -64,8 +65,14 @@ export function BlockPage(props: Props) {
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
 
+  const verifySignal = useLatestSignal();
+
   useEffect(() => {
-    let cancelled = false;
+    const page = new AbortController();
+    const chain = forPage(source, page.signal);
+    // A check of the block shown before is no longer wanted.
+    verifySignal();
+    setVerifying(false);
     setData(null);
     setLoaded(null);
     setExtra([]);
@@ -74,24 +81,25 @@ export function BlockPage(props: Props) {
     setVerifyError("");
     (async () => {
       try {
-        const [hex, stats] = await Promise.all([source.getBlockHeaderHex(target.hash), source.getBlockStats(target.hash)]);
+        const [hex, stats] = await Promise.all([chain.getBlockHeaderHex(target.hash), chain.getBlockStats(target.hash)]);
         const bytes = hexToBytes(hex.trim());
         const { header, spans } = parseBlockHeader(bytes);
-        if (!cancelled) setData({ header, spans, bytes, stats });
+        if (!page.signal.aborted) setData({ header, spans, bytes, stats });
       } catch (e) {
-        if (!cancelled) setError(`Could not load that block: ${message(e)}`);
+        if (!page.signal.aborted) setError(`Could not load that block: ${message(e)}`);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => page.abort();
   }, [target.hash, source]);
 
   async function verify() {
     setVerifying(true);
     setVerifyError("");
+    const signal = verifySignal();
+    const chain = forPage(source, signal);
     try {
-      const result = await fetchAndCheckBlock(source, target.hash, target.height ?? undefined, { powLimitBits });
+      const result = await fetchAndCheckBlock(chain, target.hash, target.height ?? undefined, { powLimitBits });
+      if (signal.aborted) return;
       setLoaded(result);
       if (powLimitBits === undefined) {
         // Proof of work shows the hash meets the header's own target. Is that the target the rules demand here?
@@ -100,16 +108,17 @@ export function BlockPage(props: Props) {
           setExtraNote("The difficulty was not checked: this block's height is not known.");
         } else {
           try {
-            setExtra([await checkBlockDifficulty(source, height, result.block.header)]);
+            const check = await checkBlockDifficulty(chain, height, result.block.header);
+            if (!signal.aborted) setExtra([check]);
           } catch (e) {
-            setExtraNote(`The difficulty could not be checked: ${message(e)}`);
+            if (!signal.aborted) setExtraNote(`The difficulty could not be checked: ${message(e)}`);
           }
         }
       }
     } catch (e) {
-      setVerifyError(message(e));
+      if (!signal.aborted) setVerifyError(message(e));
     } finally {
-      setVerifying(false);
+      if (!signal.aborted) setVerifying(false);
     }
   }
 

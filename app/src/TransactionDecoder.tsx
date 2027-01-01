@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchTransaction, resolvePrevouts } from "@playground/data";
+import { forPage, resolvePrevouts } from "@playground/data";
 import {
   hexToBytes,
   isCoinbase,
@@ -11,6 +11,7 @@ import { TX_NOT_FOUND, TX_ONLY_IN_STALE_BLOCK } from "./content/transaction";
 import { DECODE_SAMPLES } from "./samples";
 import type { ChainSource } from "@playground/data";
 import { source as publicSource } from "./source";
+import { useLatestSignal } from "./useLatestSignal";
 import { TransactionView, type DecodedTransaction } from "./TransactionView";
 import { ViewToggle, type ViewMode } from "./ViewToggle";
 import { RecreateButton, type PreparedScenario } from "./Recreate";
@@ -49,46 +50,49 @@ export function TransactionDecoder({
   const [busy, setBusy] = useState(false);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [error, setError] = useState("");
-  const generation = useRef(0); // ignore answers that arrive after a newer request
+  /** Aborted by a newer request, or by leaving: its answers are then ignored. */
+  const nextSignal = useLatestSignal();
+  const current = useRef<AbortSignal | null>(null);
 
-  async function lookup(d: DecodedTransaction, gen: number) {
+  async function lookup(d: DecodedTransaction, signal: AbortSignal) {
     setLookupBusy(true);
     try {
-      const found = await resolvePrevouts(source, d.tx);
-      if (gen === generation.current) setPrevouts(found);
+      const found = await resolvePrevouts(forPage(source, signal), d.tx);
+      if (!signal.aborted) setPrevouts(found);
     } catch (e) {
-      if (gen === generation.current) setError(`Could not look up the inputs: ${message(e)}`);
+      if (!signal.aborted) setError(`Could not look up the inputs: ${message(e)}`);
     } finally {
-      if (gen === generation.current) setLookupBusy(false);
+      if (!signal.aborted) setLookupBusy(false);
     }
   }
 
   async function submit(input: string) {
     const clean = input.replace(/\s+/g, "");
     if (!clean) return;
-    const gen = ++generation.current;
+    const signal = (current.current = nextSignal());
     setError("");
     setPrevouts(null);
+    setLookupBusy(false);
     setBusy(true);
     try {
       const isTxid = /^[0-9a-fA-F]{64}$/.test(clean);
-      const hex = isTxid ? (await source.getTxHex(clean.toLowerCase())).trim() : clean;
+      const hex = isTxid ? (await forPage(source, signal).getTxHex(clean.toLowerCase())).trim() : clean;
       const bytes = hexToBytes(hex);
       const { tx, spans } = parseTransactionWithSpans(bytes);
-      if (gen !== generation.current) return;
+      if (signal.aborted) return;
       const next = { tx, spans, bytes };
       setDecoded(next);
       // Loading by id already means talking to the network, so also fetch the inputs
       // unless there are a lot of them. Pasted hex stays offline until you ask.
-      if (isTxid && !isCoinbase(tx) && tx.inputs.length <= AUTO_LOOKUP_LIMIT) void lookup(next, gen);
+      if (isTxid && !isCoinbase(tx) && tx.inputs.length <= AUTO_LOOKUP_LIMIT) void lookup(next, signal);
     } catch (e) {
-      if (gen === generation.current) {
+      if (!signal.aborted) {
         setDecoded(null);
         const gone = /^[0-9a-fA-F]{64}$/.test(clean) && /HTTP 404/.test(message(e));
         setError(gone ? TX_NOT_FOUND : `Could not decode that: ${message(e)}`);
       }
     } finally {
-      if (gen === generation.current) setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -161,7 +165,7 @@ export function TransactionDecoder({
             mode={mode}
             prevouts={prevouts}
             lookupBusy={lookupBusy}
-            onLookup={() => void lookup(decoded, generation.current)}
+            onLookup={() => void lookup(decoded, current.current!)}
           />
         </>
       )}

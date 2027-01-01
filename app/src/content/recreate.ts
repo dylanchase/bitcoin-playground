@@ -1,4 +1,4 @@
-import type { QueuePosition } from "@playground/data";
+import type { QueuePosition, Relatives } from "@playground/data";
 import { COINBASE_RESERVED_WEIGHT, type BumpAdvice, type InputKind, type ScenarioNote, type ScenarioPlan } from "@playground/sim";
 import { shortHex, timeAgo } from "../format";
 import { formatRate } from "./feeMarket";
@@ -32,7 +32,7 @@ export interface RealPayment {
   rate: number;
   /** With unconfirmed parents and children counted. */
   effectiveRate: number;
-  relatives: { ancestors: number; descendants: number } | null;
+  relatives: Relatives;
   position: QueuePosition;
   /** When the mempool snapshot was taken, in milliseconds. */
   snapshotAt: number;
@@ -108,6 +108,7 @@ export function noteText(note: ScenarioNote): string | null {
 
 export function relativesNote(real: RealPayment): string | null {
   const r = real.relatives;
+  if (r === "failed") return "We could not check whether the real one has unconfirmed parents or children. If it does, miners judge them together, and the rate that really decides is a different one. This model uses its own rate.";
   if (!r || (r.ancestors === 0 && r.descendants === 0)) return null;
   const parts = [r.ancestors > 0 ? `${r.ancestors} unconfirmed parent${r.ancestors === 1 ? "" : "s"}` : "", r.descendants > 0 ? `${r.descendants} unconfirmed child${r.descendants === 1 ? "" : "ren"}` : ""].filter(Boolean);
   const rates = bundled(real)

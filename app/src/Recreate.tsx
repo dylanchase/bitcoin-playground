@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { fetchTransaction, queuePosition, type TxInfo } from "@playground/data";
+import { fetchTransaction, forPage, lookUpRelatives, queuePosition, type Relatives, type TxInfo } from "@playground/data";
 import { isCoinbase, txid as txidOf, type PrevOutput, type Transaction } from "@playground/engine";
 import { buildScenario, bumpFee, cheapestBump, projectedBlocks, WalletError, type Payment, type SandboxChain, type Scenario } from "@playground/sim";
 import {
@@ -33,7 +33,8 @@ import {
   scenarioTitle,
   type RealPayment,
 } from "./content/recreate";
-import { market, mempoolCache, source } from "./source";
+import { marketFor, mempoolCache, source } from "./source";
+import { useLatestSignal } from "./useLatestSignal";
 
 /** A built scenario and the real payment it models. */
 export interface PreparedScenario {
@@ -50,7 +51,7 @@ export interface RecreateKnown {
   prevouts?: readonly PrevOutput[] | null;
   info?: TxInfo;
   effectiveRate?: number;
-  relatives?: { ancestors: number; descendants: number } | null;
+  relatives?: Relatives;
 }
 
 type Outcome = { kind: "ok"; prepared: PreparedScenario } | { kind: "message"; text: string };
@@ -60,7 +61,8 @@ type Outcome = { kind: "ok"; prepared: PreparedScenario } | { kind: "message"; t
  * at a time: the payment's status and fee, its parents and children, its raw bytes, and the mempool (reused if it is less
  * than a minute old).
  */
-async function prepare(known: RecreateKnown): Promise<Outcome> {
+async function prepare(known: RecreateKnown, signal: AbortSignal): Promise<Outcome> {
+  const market = marketFor(signal);
   if (known.tx && isCoinbase(known.tx)) return { kind: "message", text: RECREATE_COINBASE };
   const info = known.info ?? (await market.getTransaction(known.txid));
   if (!info) return { kind: "message", text: RECREATE_MISSING };
@@ -68,12 +70,13 @@ async function prepare(known: RecreateKnown): Promise<Outcome> {
   if (!(info.fee > 0)) return { kind: "message", text: RECREATE_ZERO_FEE };
   let effectiveRate = known.effectiveRate;
   let relatives = known.relatives;
-  if (effectiveRate === undefined || relatives === undefined) {
-    const cpfp = await market.getCpfp(known.txid).catch(() => null);
-    effectiveRate = cpfp?.effectiveRate ?? info.fee / info.vsize;
-    relatives = cpfp ? { ancestors: cpfp.ancestors, descendants: cpfp.descendants } : null;
+  // "failed" is worth another try: the page could not look them up a moment ago.
+  if (effectiveRate === undefined || relatives === undefined || relatives === "failed") {
+    const found = await lookUpRelatives(market, known.txid);
+    effectiveRate = found.effectiveRate ?? info.fee / info.vsize;
+    relatives = found.relatives;
   }
-  const tx = known.tx ?? (await fetchTransaction(source, known.txid));
+  const tx = known.tx ?? (await fetchTransaction(forPage(source, signal), known.txid));
   const mempool = await mempoolCache.get();
   // Let the page show "Building…" before the main thread is busy for a moment.
   await new Promise((r) => setTimeout(r, 30));
@@ -97,18 +100,21 @@ export function RecreateButton({ known, onOpen }: { known: RecreateKnown; onOpen
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const nextSignal = useLatestSignal();
   async function go() {
+    const signal = nextSignal();
     setBusy(true);
     setText(null);
     setError(null);
     try {
-      const outcome = await prepare(known);
+      const outcome = await prepare(known, signal);
+      if (signal.aborted) return;
       if (outcome.kind === "ok") onOpen(outcome.prepared);
       else setText(outcome.text);
     } catch (e) {
-      setError(RECREATE_FAILED(e instanceof Error ? e.message : String(e)));
+      if (!signal.aborted) setError(RECREATE_FAILED(e instanceof Error ? e.message : String(e)));
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
   return (

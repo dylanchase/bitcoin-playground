@@ -1,5 +1,6 @@
 import {
   analyzeBlock,
+  blockHash as hashHeader,
   checkDifficultyRule,
   RETARGET_INTERVAL,
   type BlockCheck,
@@ -9,7 +10,7 @@ import {
   type BlockAnalysis,
   type BlockHeader,
 } from "@playground/engine";
-import type { BlockStats, ChainSource, StaleBlock } from "./types";
+import type { BlockStats, ChainSource, RecentBlock, StaleBlock } from "./types";
 
 /** Fetches and parses just a block's 80-byte header. The hash is checked against what the source claims. */
 export async function fetchBlockHeader(source: ChainSource, blockHash: string): Promise<BlockHeader> {
@@ -23,11 +24,35 @@ export interface BlockSummary {
   stats: BlockStats;
 }
 
+/** The source, set to drop its requests when the signal is aborted, if it can. */
+export function forPage(source: ChainSource, signal: AbortSignal): ChainSource {
+  return source.withSignal?.(signal) ?? source;
+}
+
+/**
+ * The newest blocks from a source that lists them in one request. The fields are not trusted: each header must hash to its
+ * block's id, and each block must be the parent of the one above it.
+ */
+function listedBlocks(list: RecentBlock[], count: number): BlockSummary[] {
+  if (list.length === 0) throw new Error("The source sent an empty list of blocks.");
+  const blocks = list.slice(0, count).map(({ height, hash, headerHex, stats }) => ({ height, hash, header: parseBlockHeader(headerHex).header, stats }));
+  blocks.forEach((b, i) => {
+    const actual = hashHeader(b.header);
+    if (actual !== b.hash) throw new Error(`The source sent a header for block ${b.height} that hashes to ${actual}, not ${b.hash}.`);
+    const above = blocks[i - 1];
+    if (above && (above.header.prevBlockHash !== b.hash || above.height !== b.height + 1)) {
+      throw new Error(`The source sent a list in which block ${above.height} does not follow the one below it.`);
+    }
+  });
+  return blocks;
+}
+
 /**
  * The most recent blocks, newest first. Each is a header plus counts, so this stays light however big the blocks
- * are. Headers are parsed here, not trusted: the block's hash is recomputed from them by the caller.
+ * are. Headers are parsed here, not trusted: see `listedBlocks`, and otherwise the caller recomputes the hash.
  */
 export async function fetchRecentBlocks(source: ChainSource, count = 10, fromHeight?: number): Promise<BlockSummary[]> {
+  if (source.getRecentBlocks && fromHeight === undefined) return listedBlocks(await source.getRecentBlocks(), count);
   const tip = fromHeight ?? (await source.getTipHeight());
   const heights = Array.from({ length: Math.min(count, tip + 1) }, (_, i) => tip - i);
   return Promise.all(

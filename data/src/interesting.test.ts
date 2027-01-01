@@ -19,7 +19,8 @@ import {
   scanRecentBlocks,
   summarizeReplacement,
 } from "./interesting";
-import { backoffSeconds, createMempoolSpaceInteresting } from "./mempoolSpaceInteresting";
+import { createApiClient } from "./apiClient";
+import { createMempoolSpaceInteresting } from "./mempoolSpaceInteresting";
 import blocks from "../../engine/src/fixtures/real-blocks.json";
 import interesting from "../../engine/src/fixtures/real-interesting.json";
 import feePageRaw from "./fixtures/interesting/block-981572-txs-0.json";
@@ -268,14 +269,14 @@ describe("the mempool.space client", () => {
 
   it("reads a fee page, a status, and treats 404 as nothing", async () => {
     const urls: string[] = [];
-    const client = createMempoolSpaceInteresting({
+    const client = createMempoolSpaceInteresting(createApiClient({
       fetch: async (url) => {
         urls.push(String(url));
         if (String(url).endsWith("/txs/0")) return json(feePageRaw);
         if (String(url).endsWith("/tx/988e0f41193870daa55286ba90640a89faea0183dd7b2514675d33d161671d20/status")) return json(txStatus);
         return new Response("Transaction not found", { status: 404 });
       },
-    });
+    }));
     expect((await client.getBlockTxsPage(BLOCK_981572, 0))[1]).toEqual(feePage[1]);
     expect(await client.getTxHeight("988e0f41193870daa55286ba90640a89faea0183dd7b2514675d33d161671d20")).toBe(981440);
     expect(await client.getTxHeight("00".repeat(32))).toBeNull();
@@ -283,58 +284,7 @@ describe("the mempool.space client", () => {
   });
 
   it("an unconfirmed transaction has no height", async () => {
-    const client = createMempoolSpaceInteresting({ fetch: async () => json({ confirmed: false }) });
+    const client = createMempoolSpaceInteresting(createApiClient({ fetch: async () => json({ confirmed: false }) }));
     expect(await client.getTxHeight("ab".repeat(32))).toBeNull();
-  });
-
-  it("backs off on 429, says so, and then succeeds", async () => {
-    let n = 0;
-    const waits: number[] = [];
-    const slept: number[] = [];
-    const client = createMempoolSpaceInteresting({
-      fetch: async () => (n++ < 2 ? json({}, 429, n === 1 ? { "Retry-After": "7" } : {}) : new Response("981600")),
-      sleep: async (ms) => void slept.push(ms),
-      onBackoff: (s) => waits.push(s),
-    });
-    expect(await client.getTipHeight()).toBe(981600);
-    expect(waits).toEqual([7, 10]); // the server's 7, then 5 × 2^1
-    expect(slept).toEqual([7000, 10000]);
-  });
-
-  it("gives up after a few 429s with a plain message", async () => {
-    const client = createMempoolSpaceInteresting({ fetch: async () => json({}, 429), sleep: async () => {} });
-    await expect(client.getTipHeight()).rejects.toThrow(/slow down/);
-  });
-
-  it("gives up on a request that never answers, with a plain message", async () => {
-    const client = createMempoolSpaceInteresting({
-      timeoutMs: 20,
-      // A fetch that hangs until it is aborted, as a stalled download would.
-      fetch: (_url, init) => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))),
-    });
-    await expect(client.getTipHeight()).rejects.toThrow("/blocks/tip/height: no answer after 0 seconds");
-  });
-
-  it("also gives up when the headers arrive but the body stalls", async () => {
-    const client = createMempoolSpaceInteresting({
-      timeoutMs: 20,
-      fetch: async (_url, init) =>
-        new Response(
-          new ReadableStream({
-            start(c) {
-              c.enqueue(new Uint8Array([1, 2, 3])); // part of a block, then nothing more
-              init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
-            },
-          }),
-        ),
-    });
-    await expect(client.getBlockBytes("00".repeat(32))).rejects.toThrow(/no answer after/);
-  });
-
-  it("caps and doubles the wait", () => {
-    expect([0, 1, 2, 3].map((a) => backoffSeconds(a, null))).toEqual([5, 10, 20, 40]);
-    expect(backoffSeconds(9, null)).toBe(60);
-    expect(backoffSeconds(0, "3600")).toBe(60);
-    expect(backoffSeconds(0, "Wed, 21 Oct 2026 07:28:00 GMT")).toBe(5); // a date is not followed; the doubling is
   });
 });

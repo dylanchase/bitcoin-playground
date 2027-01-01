@@ -102,6 +102,15 @@ export const WATCH_INTRO =
 export const WATCH_MISSING =
   "The network does not know this payment. Either it has not reached this node yet (wait a few seconds and check again), it was replaced by a version paying more, or it was dropped, for example because its fee was too low for too long. Nothing is lost: a dropped or replaced payment never happened, and the coins are still in the wallet that held them.";
 
+/** When the lookup of a payment's parents and children failed, so that its own rate is not passed off as the one that decides. */
+export const RELATIVES_FAILED =
+  "We could not check whether this payment is bundled with others that are waiting, so this uses its own fee rate. The rate that really decides may differ.";
+
+/** When looking at a watched payment failed. `reason` may or may not end in a full stop. */
+export function watchFailed(reason: string): string {
+  return `Could not check the payment: ${reason.replace(/\.$/, "")}. This page will look again by itself.`;
+}
+
 export function pendingText(p: QueuePosition): string {
   if (spansBlocks(p)) {
     return `It is somewhere between ${p.firstBlock === 1 ? "the next block" : `block ${p.firstBlock}`} and block ${p.lastBlock} of the line.`;

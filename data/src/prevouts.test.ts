@@ -59,6 +59,14 @@ describe("resolving previous outputs", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("stops asking once one earlier transaction cannot be fetched", async () => {
+    const { source, requests } = stubSource();
+    const many = { ...spend, inputs: Array.from({ length: 50 }, (_, i) => ({ ...spend.inputs[0]!, prevTxid: i.toString(16).padStart(64, "0") })) };
+    await expect(resolvePrevouts(source, many)).rejects.toThrow("unknown tx");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(requests).toHaveLength(4); // the ones already asked for, and no more
+  });
+
   it("rejects a missing input or output", async () => {
     const { source } = stubSource();
     await expect(resolvePrevout(source, spend, 5)).rejects.toThrow(/no input/);

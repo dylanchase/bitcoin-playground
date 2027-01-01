@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildPayment, createWallet, SandboxChain } from "@playground/sim";
 import { fetchAndCheckBlock, fetchRecentBlocks, fetchStaleBlocks } from "./blocks";
+import { createApiClient } from "./apiClient";
 import { createMempoolSpaceSource } from "./mempoolSpace";
 import { createSandboxSource } from "./sandboxSource";
 
@@ -56,7 +57,7 @@ describe("the sandbox as a chain source", () => {
   });
 
   it("is something only the sandbox offers: the real chain's source has no such list", async () => {
-    const real = createMempoolSpaceSource();
+    const real = createMempoolSpaceSource(createApiClient());
     expect(real.getStaleBlocks).toBeUndefined();
     expect(await fetchStaleBlocks(real)).toBeNull();
   });
