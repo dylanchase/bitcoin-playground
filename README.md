@@ -60,7 +60,7 @@ nothing in this repo.
 
 The goal is to understand the protocol, not wrap a library, so the consensus code is written
 by hand and checked against the real thing: about 1,800 of Bitcoin Core's own script, signature
-hash and transaction test vectors ([the rest are explained](docs/CORE_VECTORS.md)), the published BIP143/340/341 vectors, real mainnet blocks from
+hash and transaction test vectors and its generated corpus of Taproot spends ([what is skipped, and why](docs/CORE_VECTORS.md)), the published BIP143/340/341 vectors, real mainnet blocks from
 the genesis block to 2025, real difficulty retargets, and real Taproot spends. The experiments
 are tested too: each is played through in CI, so one that stops being true fails the build.
 

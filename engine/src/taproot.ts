@@ -25,6 +25,7 @@ export const TAPSCRIPT_LEAF_VERSION = 0xc0;
 
 const ANNEX_TAG = 0x50;
 const MAX_ELEMENT_SIZE = 520;
+const MAX_STACK_SIZE = 1000;
 const MAX_CONTROL_BLOCK_PATH = 128;
 /** Each signature check in a tapscript costs this much of a budget that grows with the witness size. */
 const SIGOP_COST = 50;
@@ -296,6 +297,8 @@ export function verifyTaprootSpend(args: TaprootSpendArgs): void {
     trace.notes.push("The script contains an OP_SUCCESS opcode, which makes a tapscript valid without running it. Today that means anyone can spend it.");
     return;
   }
+  // The interpreter checks the stack after each instruction. BIP342 also limits the one the script starts with.
+  if (stack.length > MAX_STACK_SIZE) throw new ScriptError("stack too large");
   if (stack.some((item) => item.length > MAX_ELEMENT_SIZE)) throw new ScriptError("witness item exceeds 520 bytes");
 
   // Signature checks are limited by a budget that grows with the size of the witness, so a script
