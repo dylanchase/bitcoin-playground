@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { concatBytes, hexToBytes } from "./bytes";
 import { verifySpend } from "./interpreter";
 import { scriptFromAsm } from "./script";
-import { tapLeafHash, taprootOutputKey, tapTreeRoot } from "./taproot";
+import { tapBranchHash, tapLeafHash, taprootOutputKey, tapTreeRoot } from "./taproot";
 import type { Transaction } from "./transaction";
 
 /** A throwaway internal key (the generator's x coordinate): the script path never uses its private key. */
@@ -14,12 +14,14 @@ const UNKNOWN_KEY = "02" + "11".repeat(32);
 function spendScript(
   script: Uint8Array,
   stack: Uint8Array[] = [],
-  options: { leafVersion?: number; extraWitness?: Uint8Array[] } = {},
+  options: { leafVersion?: number; extraWitness?: Uint8Array[]; siblings?: Uint8Array[] } = {},
 ) {
   const leafVersion = options.leafVersion ?? 0xc0;
-  const root = tapTreeRoot({ script, leafVersion });
+  // Each sibling hash puts the script one level further down the tree.
+  const siblings = options.siblings ?? [];
+  const root = siblings.reduce(tapBranchHash, tapTreeRoot({ script, leafVersion }));
   const out = taprootOutputKey(INTERNAL, root)!;
-  const controlBlock = concatBytes(Uint8Array.of(leafVersion | out.parity), INTERNAL);
+  const controlBlock = concatBytes(Uint8Array.of(leafVersion | out.parity), INTERNAL, ...siblings);
   const spk = concatBytes(Uint8Array.of(0x51, 0x20), out.key);
   const tx: Transaction = {
     version: 2,
@@ -51,6 +53,23 @@ describe("tapscript rules (BIP342)", () => {
 
   it("still limits the stack to 1,000 items", () => {
     expect(spendScript(asm("OP_1" + " OP_DUP".repeat(1100))).error).toMatch(/stack too large/);
+  });
+
+  // Hand-built: a mined transaction cannot break this rule, and the limit needs exactly these sizes.
+  it("limits the starting stack to 1,000 items too, unless the script has an OP_SUCCESS", () => {
+    /** `size` witness items for a script that drops all but the first of them, which is true. */
+    const start = (size: number) => [Uint8Array.of(1), ...Array.from({ length: size - 1 }, () => new Uint8Array())];
+    const dropTo1 = (size: number) => asm("OP_DROP ".repeat(size - 1));
+    expect(spendScript(dropTo1(1000), start(1000)).error).toBeUndefined();
+    expect(spendScript(dropTo1(1001), start(1001)).error).toMatch(/stack too large/);
+    expect(spendScript(asm("OP_RESERVED"), start(1001)).valid).toBe(true);
+  });
+
+  // Hand-built: Core's published corpus has cases at the limit, but none past it.
+  it("allows a script up to 128 levels down the tree, and no deeper", () => {
+    const siblings = (depth: number) => Array.from({ length: depth }, (_, i) => new Uint8Array(32).fill(i));
+    expect(spendScript(asm("OP_1"), [], { siblings: siblings(128) }).error).toBeUndefined();
+    expect(spendScript(asm("OP_1"), [], { siblings: siblings(129) }).error).toMatch(/invalid size/);
   });
 
   it("requires an OP_IF condition to be exactly empty or 01 (MINIMALIF)", () => {

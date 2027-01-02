@@ -1,6 +1,6 @@
 # Bitcoin Playground: implementation plan
 
-A living document: goals, status, what is next and what is undecided. Last updated with #32 (2027-01-01).
+A living document: goals, status, what is next and what is undecided. Last updated with #8 (2027-01-01).
 
 ## Goals
 
@@ -41,17 +41,16 @@ differ from Bitcoin Core, is in [CORE_VECTORS.md](CORE_VECTORS.md). Test counts 
 
 No feature is planned after M8; the next one needs an issue and probably a spec. Done since M8: one shared, gentle request
 queue for mempool.space (#28, ADR 0027), the block limit on signature operations (#30, ADR 0028), signatures from before
-BIP66 (#7, ADR 0029), and the empty extra item in `CHECKMULTISIG` (#32, ADR 0030). Open issues:
+BIP66 (#7, ADR 0029), the empty extra item in `CHECKMULTISIG` (#32, ADR 0030), and Core's script assets corpus (#8,
+ADR 0031). Open issues:
 
 - #10, fill in the repository's About panel. It changes public settings, so it waits for the author's go-ahead.
-- #8 and #12 are ideas that need a decision first (below).
+- #12 is an idea that needs a decision first (below).
 
 ## Decisions to make
 
 Open decisions only. Once one is made it becomes an ADR in [`docs/adr/`](adr/) and is removed from here.
 
-- **#8: do we run Core's `script_assets_test` corpus** (a large generated set of mostly Taproot cases)? First find out where
-  it is published, its licence and size, and whether it covers anything our Taproot tests do not.
 - **#12: do we compare the sandbox's verdicts with a real `bitcoind`,** and in this repository or a separate one? It would
   check the chain-level rules that Core's vectors do not cover (ADR 0001).
 
@@ -142,7 +141,7 @@ path was taken. It looks up every input's previous output, since Taproot signatu
 check a Taproot spend in a transaction with more than 30 inputs.
 
 - **Done when:** every Taproot spend in the fixtures verifies, plus the BIP341 vectors. *Met.* Core's larger generated
-  corpus is not run (#8).
+  corpus runs too (#8).
 
 ### M8. Live mempool and fee market
 

@@ -64,6 +64,30 @@ Core's vectors still found five real gaps, all in corners real transactions rare
    for a script built to hit every limit. `verifySpend` now takes `{ trace: false }` for
    validation that does not show anything.
 
+## Core's script assets corpus
+
+A larger set, mostly of Taproot spends, that Core generates with its Taproot test and publishes outside its main repository.
+`engine/src/fixtures/core/script_assets_test.json` is `unit_test_data/script_assets_test.json` from
+[bitcoin-core/qa-assets](https://github.com/bitcoin-core/qa-assets) (MIT licensed), unchanged, at commit
+`b33d85102d169b54d966ea315ad81a636680aefa` (authored 2022-10-24), downloaded on 2027-01-01 (#8, ADR 0031). The harness is
+`engine/src/coreVectors/scriptAssets.ts`; `npm test` runs it in four parts, which take about 20 s side by side.
+
+It has 2,244 transactions, each with a spend Core accepts and 1,493 of them with one it refuses as well:
+
+| Spends | Result |
+|---|---|
+| 3,737 | 3,459 match, 278 skipped |
+
+- **Skipped: valid only before Taproot.** Accepted spends of Taproot outputs with an empty witness or a bad signature, whose
+  flags leave Taproot off. The engine cannot switch it off. The harness asserts how many there are.
+- **Stricter than Core in one way:** the file names no reason for a refusal, but the harness accepts only the engine's known
+  error messages, so that a crash cannot pass as a refusal.
+- **Not covered by the file:** a script tree deeper than the limit of 128, and what Core's generator has gained since 2022,
+  such as signature hash caching. The depth has a hand-built test in `taprootRules.test.ts`.
+
+Running it found one gap: BIP342's limit of 1,000 items also applies to the stack a tapscript starts with, and the engine
+checked only after each instruction.
+
 ## BIP143's own examples
 
 The worked examples in the SegWit signature hash proposal,
@@ -72,12 +96,6 @@ run in `engine/src/bip143.test.ts`: all 14 stated signature hashes match, and ev
 all 8 signed transactions verifies. The last example states no output script or amount, so both
 are derived from its own data (noted in the fixture, `fixtures/bips/bip143-vectors.json`, taken
 on 2026-12-27).
-
-## Not done
-
-- **Core's `script_assets_test` data**, a large generated corpus of Taproot scripts. The BIP340
-  and BIP341 published vectors do run (`taproot.test.ts`), as do real mainnet Taproot spends
-  (`taprootSpends.test.ts`). Whether to add it is undecided (#8).
 
 ## Cases ported by hand: signature operations
 
